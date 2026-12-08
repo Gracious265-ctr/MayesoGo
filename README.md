@@ -64,6 +64,17 @@ createdb -T template0 -O <db-user> test_mayesogo_db
 python manage.py test --keepdb
 ```
 
+### Demo data
+
+```bash
+python manage.py seed_demo
+```
+
+Creates a demo lecturer, five students, one course, twelve questions and one
+draft exam. Safe to run repeatedly; generated passwords are printed once, only
+when an account is first created. Venue coordinates come from `SEED_VENUE_*` in
+`.env`.
+
 ## Commands
 
 ```bash

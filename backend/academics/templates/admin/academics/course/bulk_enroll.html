@@ -1,0 +1,83 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">Academics</a>
+  &rsaquo; <a href="{% url 'admin:academics_course_changelist' %}">Courses</a>
+  &rsaquo; <a href="{% url 'admin:academics_course_change' course.pk %}">{{ course.code }}</a>
+  &rsaquo; Bulk enrol
+</div>
+{% endblock %}
+
+{% block content %}
+<h1>Bulk-enrol students in {{ course.code }} &mdash; {{ course.title }}</h1>
+
+{% if report %}
+  <p class="help">
+    Save the generated passwords now. They are shown once and cannot be
+    retrieved again.
+  </p>
+
+  {% if report.created_students %}
+    <h2>New students ({{ report.created_students|length }})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Student ID</th>
+          <th>Name</th>
+          <th>Initial password</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for student in report.created_students %}
+          <tr>
+            <td>{{ student.student_id }}</td>
+            <td>{{ student.name }}</td>
+            <td><code>{{ student.password }}</code></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if report.enrolled %}
+    <h2>Existing students enrolled ({{ report.enrolled|length }})</h2>
+    <ul>
+      {% for student_id in report.enrolled %}
+        <li>{{ student_id }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if report.skipped %}
+    <h2>Skipped ({{ report.skipped|length }})</h2>
+    <ul>
+      {% for student_id, reason in report.skipped %}
+        <li>{{ student_id|default:"—" }}: {{ reason }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  <p>
+    <a class="button" href="{% url 'admin:academics_course_change' course.pk %}">
+      Back to course
+    </a>
+    <a class="button" href="{% url 'admin:academics_course_bulk_enroll' course.pk %}">
+      Enrol another file
+    </a>
+  </p>
+{% endif %}
+
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  <fieldset class="module aligned">
+    <div class="form-row">
+      {{ form.as_p }}
+    </div>
+  </fieldset>
+  <div class="submit-row">
+    <input type="submit" class="default" value="Upload and enrol">
+  </div>
+</form>
+{% endblock %}
