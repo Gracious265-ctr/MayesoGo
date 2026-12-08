@@ -13,12 +13,14 @@ server; correct answers never leave it.
 
 ## Status
 
-Phase 1 (backend core) is in progress. The Django project, revised models and
-initial migrations exist. Admin, demo data and the login API are next (prompts
-1.2 and 1.3 in the implementation plan). The Android app is still the generated
-Compose template.
+Backend phases 1 and 2 and the session-upload and marking parts of phase 3 are
+complete: models and migrations, lecturer-scoped admin, login/refresh, exam
+packages, the invigilator QR page, idempotent session upload, snapshot marking
+and released results. Android phase 4.1 is complete: Room entities and DAOs,
+Hilt, navigation and the login placeholder.
 
-See `docs/scaffold-audit.md` for the pre-Phase-1 audit.
+See `docs/scaffold-audit.md` for the pre-Phase-1 audit and
+`docs/implementation-plan.md` for the remaining phases.
 
 ## Requirements
 

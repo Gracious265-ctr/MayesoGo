@@ -71,3 +71,18 @@ session's `package_version`. The live question bank is never consulted.
 - Re-marking preserves written marks, the original grader and release state.
 - Results are only visible to students after an explicit release action.
 
+## Android build stack (phase 4.1)
+
+**Decision:** Room 2.7.2, not the 2.6.1 in the original dependency note.
+
+AGP 9.5 uses built-in Kotlin and pins KSP to `2.2.10-2.0.2`, which is KSP2.
+Room 2.6.1 crashes during code generation under KSP2
+(`IllegalStateException: unexpected jvm signature V`); KSP1 cannot be used with
+built-in Kotlin. Room 2.7.0 is the first release with KSP2 support, so 2.7.2 is
+the smallest compatible bump. Hilt must be 2.59.2 or newer for AGP 9; the app
+uses 2.60.1.
+
+`android.disallowKotlinSourceSets=false` stays in `gradle.properties` until
+KSP is new enough to register generated sources through the AGP source sets
+API. It is a compatibility switch, not a design choice.
+

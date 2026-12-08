@@ -1,0 +1,120 @@
+package com.mayesogo.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import com.mayesogo.app.data.local.entity.AnswerEntity
+import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.local.entity.SessionEventEntity
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+abstract class SessionDao {
+    @Query("SELECT * FROM sessions WHERE id = :sessionId")
+    abstract suspend fun getById(sessionId: String): SessionEntity?
+
+    @Query("SELECT * FROM sessions WHERE id = :sessionId")
+    abstract fun observeById(sessionId: String): Flow<SessionEntity?>
+
+    @Query("SELECT * FROM sessions WHERE examId = :examId ORDER BY startedAt DESC LIMIT 1")
+    abstract suspend fun getForExam(examId: Long): SessionEntity?
+
+    @Query("SELECT * FROM sessions ORDER BY startedAt DESC")
+    abstract fun observeAll(): Flow<List<SessionEntity>>
+
+    @Upsert
+    abstract suspend fun upsert(session: SessionEntity)
+
+    @Query(
+        """
+        SELECT * FROM sessions
+        WHERE status IN ('SUBMITTED', 'AUTO_SUBMITTED')
+          AND syncStatus != 'SYNCED'
+        ORDER BY submittedAt ASC
+        """
+    )
+    abstract suspend fun pendingUploads(): List<SessionEntity>
+
+    @Query(
+        """
+        UPDATE sessions SET
+            status = :status,
+            submittedAt = :submittedAt,
+            syncStatus = :syncStatus
+        WHERE id = :sessionId
+        """
+    )
+    abstract suspend fun markSubmitted(
+        sessionId: String,
+        status: String,
+        submittedAt: Long,
+        syncStatus: String,
+    )
+
+    @Query(
+        "UPDATE sessions SET syncStatus = :status, syncError = :error, syncedAt = :syncedAt WHERE id = :sessionId"
+    )
+    abstract suspend fun updateSyncState(
+        sessionId: String,
+        status: String,
+        error: String? = null,
+        syncedAt: Long? = null,
+    )
+
+    @Query("SELECT * FROM answers WHERE sessionId = :sessionId ORDER BY questionId ASC")
+    abstract suspend fun getAnswers(sessionId: String): List<AnswerEntity>
+
+    @Query("SELECT * FROM answers WHERE sessionId = :sessionId AND questionId = :questionId")
+    abstract suspend fun getAnswer(sessionId: String, questionId: Long): AnswerEntity?
+
+    @Upsert
+    abstract suspend fun upsertAnswer(answer: AnswerEntity)
+
+    @Upsert
+    abstract suspend fun upsertAnswers(answers: List<AnswerEntity>)
+
+    /**
+     * Save one answer immediately and increment its revision atomically.
+     * This is the only write path the exam screen uses.
+     */
+    @Transaction
+    open suspend fun saveAnswer(
+        sessionId: String,
+        questionId: Long,
+        selection: String,
+        text: String,
+        answeredAt: Long,
+    ) {
+        val previous = getAnswer(sessionId, questionId)
+        upsertAnswer(
+            AnswerEntity(
+                sessionId = sessionId,
+                questionId = questionId,
+                selection = selection,
+                text = text,
+                answeredAt = answeredAt,
+                revision = (previous?.revision ?: -1) + 1,
+            )
+        )
+    }
+
+    @Query("SELECT * FROM session_events WHERE sessionId = :sessionId ORDER BY seq ASC")
+    abstract suspend fun getEvents(sessionId: String): List<SessionEventEntity>
+
+    @Query("SELECT MAX(seq) FROM session_events WHERE sessionId = :sessionId")
+    abstract suspend fun maxEventSeq(sessionId: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertEvent(event: SessionEventEntity): Long
+
+    /** Append an event with the next per-session sequence number. */
+    @Transaction
+    open suspend fun appendEvent(event: SessionEventEntity): Long {
+        val seq = (maxEventSeq(event.sessionId) ?: 0L) + 1
+        insertEvent(event.copy(seq = seq))
+        return seq
+    }
+}
