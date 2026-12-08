@@ -133,6 +133,51 @@ class MayesoGoDatabaseTest {
     }
 
     @Test
+    fun createSessionWithEventsWritesTheSessionAndSequencesItsEvents() = runBlocking {
+        val newSession = SessionEntity(
+            id = "new-session",
+            examId = 1,
+            deviceId = "device-2",
+            seed = 99,
+            packageVersion = 1,
+            startedAt = 2_000,
+            deadlineAt = 5_600,
+            elapsedRealtimeAnchor = 900,
+            bootCount = 4,
+        )
+
+        sessionDao.createSessionWithEvents(
+            newSession,
+            listOf(
+                SessionEventEntity(
+                    sessionId = "",
+                    seq = 0,
+                    type = "LOCATION_CHECK",
+                    at = 2_000,
+                    lat = -15.78,
+                    lng = 35.0,
+                    insideArea = true,
+                ),
+                SessionEventEntity(
+                    sessionId = "",
+                    seq = 0,
+                    type = "QR_SCANNED",
+                    at = 2_050,
+                ),
+            ),
+        )
+
+        assertEquals(newSession, sessionDao.getById("new-session"))
+        val events = sessionDao.getEvents("new-session")
+        assertEquals(listOf(1L, 2L), events.map { it.seq })
+        assertEquals(
+            listOf("LOCATION_CHECK", "QR_SCANNED"),
+            events.map { it.type },
+        )
+        assertEquals("new-session", events.first().sessionId)
+    }
+
+    @Test
     fun pendingUploadsOnlyReturnsSubmittedUnsyncedSessions() = runBlocking {
         assertEquals(emptyList<SessionEntity>(), sessionDao.pendingUploads())
 

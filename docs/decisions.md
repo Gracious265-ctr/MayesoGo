@@ -209,3 +209,48 @@ parser refuses any package that contains answer data.
 **Trade-off:** the decrypted JSON is briefly a `String` in memory, which Kotlin
 cannot zero. Everything that can be zeroed (the key and decrypted bytes) is
 zeroed, and the plaintext is never logged or persisted.
+
+## Android start-exam flow (phase 5.3)
+
+**Decision:** the start sequence is local, explicit and mirrors the server's
+admission rules before anything is written to Room.
+
+- The phone's window mirrors `exams/services/sessions.py`: an exam opens at
+  `start_at - grace_minutes` and closes at `end_at`. The phone clock is
+  advisory; the server still decides whether an uploaded session is valid.
+- The package must be downloaded and the QR's `package_version` must match the
+  version on disk. A stale QR code gets a "download the updated package"
+  message instead of a decryption failure.
+- Location permission is requested on the button press, with a plain-language
+  explanation, and only fine location is accepted. One Fused Location Provider
+  fix is requested with a 60 second timeout and checked with
+  `GeofenceChecker`. The screen shows the distance and offers a retry.
+- A no-fix for `GEOFENCE_QR` can continue to the QR scan; the session records
+  `NO_FIX` and `LOCATION_OVERRIDE`. A no-fix for `GEOFENCE` only asks the
+  student to find the invigilator. `NONE` skips the step entirely.
+- A mock location blocks the start. There is no session yet at this point, so
+  the block is explained in the UI; the `MOCK_LOCATION` session event is
+  recorded by the in-exam monitoring in phase 6.3.
+- CameraX and the bundled ML Kit barcode model scan the QR offline. The payload
+  is the backend's JSON (`v`, `exam_id`, `package_version`, `key_b64`) and is
+  parsed by `QrPayloadParser`, which rejects other versions, missing fields,
+  non-base64 data and keys that are not 32 bytes.
+- `StartExamRepository` re-checks the exam id and version, decrypts the package
+  with the QR key, then creates the session with a random UUID, a
+  `SecureRandom` seed, wall-clock `started_at`, the elapsed-realtime anchor,
+  the boot count and the deadline (duration plus grace). The same transaction
+  writes `LOCATION_CHECK`/`NO_FIX`/`LOCATION_OVERRIDE` and `QR_SCANNED`, with
+  the DAO assigning sequence numbers starting at 1.
+- The QR key is zeroed by `StartExamRepository` in a `finally` block on every
+  path, including rejected codes and decryption failures. It is never stored in
+  Room or a file.
+- The start flow ends at a small session placeholder. Phase 6.1 replaces it
+  with the question screen; the in-progress session is already resumable, so a
+  restart or process death reopens it without asking for another QR scan.
+
+**Trade-off:** a mock location cannot be written as a server-visible event
+before a session exists. Blocking the start is the safety-critical part; the
+audit event is added once the exam is running. A second trade-off is that the
+start window uses the phone clock, which a student can change. The server
+re-validates `started_at` on upload, so a tampered clock produces a rejected or
+late session rather than an accepted early start.

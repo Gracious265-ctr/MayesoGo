@@ -2,6 +2,7 @@ package com.mayesogo.app.platform.location
 
 import android.location.Location
 import android.os.Build
+import javax.inject.Inject
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -19,7 +20,7 @@ data class GeofenceResult(
  * The class works on API 26 through 35. `Location.isMock` exists from API 31;
  * older releases must use the deprecated `isFromMockProvider`.
  */
-class GeofenceChecker {
+class GeofenceChecker @Inject constructor() {
     fun check(
         location: Location,
         venueLat: Double,

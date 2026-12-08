@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import androidx.compose.ui.unit.dp
 fun ExamDetailScreen(
     examId: Long,
     onBack: () -> Unit,
+    onStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -33,11 +35,16 @@ fun ExamDetailScreen(
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "Download, location check, QR unlock and the exam screen " +
-                "are added in later development steps.",
+            text = "Before the questions open you will check that you are at " +
+                "the venue and scan the invigilator's unlock code. The whole " +
+                "start sequence works offline.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.height(24.dp))
+        Button(onClick = onStart) {
+            Text("Start exam")
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onBack) {
             Text("Back")
         }

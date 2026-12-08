@@ -117,4 +117,21 @@ abstract class SessionDao {
         insertEvent(event.copy(seq = seq))
         return seq
     }
+
+    /**
+     * Save a new session together with the events that happened before the
+     * exam screen opened. Sequences start at 1, matching the upload contract.
+     */
+    @Transaction
+    open suspend fun createSessionWithEvents(
+        session: SessionEntity,
+        events: List<SessionEventEntity>,
+    ) {
+        upsert(session)
+        var seq = 0L
+        for (event in events) {
+            seq += 1
+            insertEvent(event.copy(sessionId = session.id, seq = seq))
+        }
+    }
 }

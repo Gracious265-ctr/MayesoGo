@@ -15,8 +15,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.mayesogo.app.ui.screens.ExamDetailScreen
 import com.mayesogo.app.ui.screens.ExamListScreen
+import com.mayesogo.app.ui.screens.ExamSessionScreen
 import com.mayesogo.app.ui.screens.LoginScreen
 import com.mayesogo.app.ui.session.SessionViewModel
+import com.mayesogo.app.ui.start.StartExamScreen
 
 @Composable
 fun MayesoGoNavHost(
@@ -77,6 +79,39 @@ fun MayesoGoNavHost(
             ExamDetailScreen(
                 examId = examId,
                 onBack = { navController.popBackStack() },
+                onStart = {
+                    navController.navigate(Routes.start(examId))
+                },
+            )
+        }
+        composable(
+            route = Routes.START,
+            arguments = listOf(
+                navArgument("id") { type = NavType.LongType },
+            ),
+        ) {
+            StartExamScreen(
+                onBack = { navController.popBackStack() },
+                onStarted = { sessionId ->
+                    navController.navigate(Routes.session(sessionId)) {
+                        popUpTo(Routes.START) { inclusive = true }
+                    }
+                },
+            )
+        }
+        composable(
+            route = Routes.SESSION,
+            arguments = listOf(
+                navArgument("sessionId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val sessionId =
+                backStackEntry.arguments?.getString("sessionId").orEmpty()
+            ExamSessionScreen(
+                sessionId = sessionId,
+                onLeave = {
+                    navController.popBackStack(Routes.EXAMS, inclusive = false)
+                },
             )
         }
     }

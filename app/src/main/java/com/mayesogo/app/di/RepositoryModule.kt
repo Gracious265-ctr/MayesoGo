@@ -8,6 +8,20 @@ import com.mayesogo.app.data.exams.ExponentialBackoffRetryPolicy
 import com.mayesogo.app.data.exams.PackageMetadataStore
 import com.mayesogo.app.data.exams.PackageStore
 import com.mayesogo.app.data.exams.RoomPackageMetadataStore
+import com.mayesogo.app.data.sessions.CryptoExamPackageOpener
+import com.mayesogo.app.data.sessions.DefaultStartExamRepository
+import com.mayesogo.app.data.sessions.ExamPackageOpener
+import com.mayesogo.app.data.sessions.RoomStartExamStore
+import com.mayesogo.app.data.sessions.StartExamRepository
+import com.mayesogo.app.data.sessions.StartExamStore
+import com.mayesogo.app.platform.device.AndroidSessionClock
+import com.mayesogo.app.platform.device.DeviceIdSource
+import com.mayesogo.app.platform.device.PersistentDeviceIdSource
+import com.mayesogo.app.platform.device.SecureSeedSource
+import com.mayesogo.app.platform.device.SeedSource
+import com.mayesogo.app.platform.device.SessionClock
+import com.mayesogo.app.platform.location.FusedLocationSource
+import com.mayesogo.app.platform.location.LocationSource
 import com.mayesogo.app.platform.time.MinuteTicker
 import com.mayesogo.app.platform.time.SystemTimeProvider
 import com.mayesogo.app.platform.time.TimeProvider
@@ -43,6 +57,34 @@ abstract class RepositoryModule {
     abstract fun bindDownloadRetryPolicy(
         impl: ExponentialBackoffRetryPolicy,
     ): DownloadRetryPolicy
+
+    @Binds
+    @Singleton
+    abstract fun bindStartExamRepository(
+        impl: DefaultStartExamRepository,
+    ): StartExamRepository
+
+    @Binds
+    abstract fun bindStartExamStore(impl: RoomStartExamStore): StartExamStore
+
+    @Binds
+    abstract fun bindExamPackageOpener(
+        impl: CryptoExamPackageOpener,
+    ): ExamPackageOpener
+
+    @Binds
+    abstract fun bindLocationSource(impl: FusedLocationSource): LocationSource
+
+    @Binds
+    abstract fun bindSessionClock(impl: AndroidSessionClock): SessionClock
+
+    @Binds
+    abstract fun bindDeviceIdSource(
+        impl: PersistentDeviceIdSource,
+    ): DeviceIdSource
+
+    @Binds
+    abstract fun bindSeedSource(impl: SecureSeedSource): SeedSource
 
     companion object {
         @Provides
