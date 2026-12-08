@@ -132,6 +132,7 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     raw_id_fields = ("venue",)
     inlines = (ExamQuestionInline,)
     actions = ("publish_selected", "unpublish_selected")
+    change_form_template = "admin/exams/exam/change_form.html"
     readonly_fields = (
         "key_salt",
         "package_version",

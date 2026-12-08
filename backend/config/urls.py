@@ -8,4 +8,5 @@ admin.site.index_title = "Exam administration"
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/", include("api.urls")),
+    path("invigilator/", include("exams.invigilator_urls")),
 ]
