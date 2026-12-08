@@ -97,6 +97,7 @@ python manage.py test
 | `docs/database-design.md` | Current server and device data model |
 | `docs/schema.sql` | Reference PostgreSQL schema |
 | `docs/scaffold-audit.md` | Audit of the generated scaffold |
+| `docs/api-examples.md` | Login, refresh and error examples with curl |
 | `docs/android-dependencies.md` | Intended Android library stack |
 
 ## Rules
