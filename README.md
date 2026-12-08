@@ -1,0 +1,98 @@
+# MayesoGo
+
+Offline-first, location-verified exam system for Malawian institutions.
+
+- **Android app** (`app/`): Kotlin, Jetpack Compose, Room, WorkManager. Package
+  `com.mayesogo.app`, minSdk 26.
+- **Backend** (`backend/`): Django REST Framework, PostgreSQL, JWT auth.
+
+Students download an encrypted exam package before the exam, confirm their
+location and scan an invigilator QR code at the venue, answer offline, and the
+app uploads the session when a connection returns. Marking happens on the
+server; correct answers never leave it.
+
+## Status
+
+Phase 1 (backend core) is in progress. The Django project, revised models and
+initial migrations exist. Admin, demo data and the login API are next (prompts
+1.2 and 1.3 in the implementation plan). The Android app is still the generated
+Compose template.
+
+See `docs/scaffold-audit.md` for the pre-Phase-1 audit.
+
+## Requirements
+
+- Python 3.15.2 (`uv` manages the virtual environment)
+- PostgreSQL 18
+- Android Studio / the Gradle wrapper (Android work only)
+
+## Backend setup
+
+```bash
+cd backend
+cp .env.example .env          # then fill in real values; never commit .env
+uv venv --python 3.15.2 venv
+uv pip install --python venv/bin/python -r requirements.txt
+source venv/bin/activate
+python manage.py migrate
+python manage.py runserver
+```
+
+Create the database role and database once, as the PostgreSQL superuser:
+
+```sql
+CREATE ROLE mayesogo_user LOGIN PASSWORD '<password>' CREATEDB;
+CREATE DATABASE mayesogo_db OWNER mayesogo_user;
+```
+
+`CREATEDB` is needed so `manage.py test` can create the test database.
+
+### PostgreSQL collation warning
+
+If PostgreSQL reports `template database "template1" has a collation version
+mismatch` (this machine's cluster does), a superuser should run:
+
+```sql
+ALTER DATABASE template1 REFRESH COLLATION VERSION;
+ALTER DATABASE postgres REFRESH COLLATION VERSION;
+```
+
+Until then, create the test database manually and reuse it:
+
+```bash
+createdb -T template0 -O <db-user> test_mayesogo_db
+python manage.py test --keepdb
+```
+
+## Commands
+
+```bash
+# Backend
+cd backend && source venv/bin/activate
+python manage.py check
+python manage.py migrate
+python manage.py test
+
+# Android
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+```
+
+## Documentation
+
+| File | Contents |
+| --- | --- |
+| `docs/implementation-plan.md` | Architecture review, revised design, phases, prompts, test matrix |
+| `docs/database-design.md` | Current server and device data model |
+| `docs/schema.sql` | Reference PostgreSQL schema |
+| `docs/scaffold-audit.md` | Audit of the generated scaffold |
+| `docs/android-dependencies.md` | Intended Android library stack |
+
+## Rules
+
+- Correct answers (`options.is_correct`) must never reach the app or any API
+  response.
+- Business logic lives in `backend/<app>/services/`, not views.
+- Secrets come from environment variables (`backend/.env`), never Git.
+- Store UTC; display `Africa/Blantyre`.
+- Do not upgrade Gradle, Kotlin, AGP or libraries without a build reason.

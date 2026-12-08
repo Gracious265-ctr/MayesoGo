@@ -1,3 +1,4 @@
+# --- Android / Gradle ---
 *.iml
 .gradle
 /local.properties
@@ -13,3 +14,27 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.python-version
+
+# --- Backend environment and data ---
+backend/venv/
+backend/.venv/
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/db.sqlite3
+backend/*.sqlite3
+backend/media/
+backend/staticfiles/
+
+# --- OS / editors ---
+.vscode/
+Thumbs.db
