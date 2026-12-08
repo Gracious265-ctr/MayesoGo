@@ -1,6 +1,7 @@
 import json
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
@@ -17,6 +18,7 @@ from exams.models import (
     ExamSession,
     Option,
     Question,
+    Result,
     SessionEvent,
     Venue,
 )
@@ -464,6 +466,26 @@ class SessionUploadTests(TestCase):
 
         self.assertEqual(response.status_code, 413)
         self.assertFalse(ExamSession.objects.exists())
+
+    def test_unknown_package_version_is_rejected(self):
+        response = self.put(self.payload(package_version=99))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("No published package", response.json()["detail"])
+        self.assertFalse(ExamSession.objects.exists())
+
+    def test_submitted_upload_marks_the_session(self):
+        response = self.put(
+            self.payload(
+                status="SUBMITTED",
+                submitted_at=self.started_at.isoformat(),
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        result = Result.objects.get(session_id=self.session_id)
+        self.assertEqual(result.total, Decimal("3.00"))
+        self.assertEqual(result.score, Decimal("0.00"))
 
     def test_answers_for_the_same_question_keep_the_highest_revision(self):
         response = self.put(

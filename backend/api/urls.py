@@ -5,6 +5,7 @@ from api.views import (
     ExamPackageView,
     LoginView,
     RefreshView,
+    ResultListView,
     SessionUploadView,
 )
 
@@ -22,4 +23,5 @@ urlpatterns = [
         SessionUploadView.as_view(),
         name="session-upload",
     ),
+    path("results/", ResultListView.as_view(), name="result-list"),
 ]

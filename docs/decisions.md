@@ -54,3 +54,20 @@ Options that raise the bar without changing the student flow:
    the key, so a shared photo stops working after first use.
 
 Any of these needs a new prompt and an update to this document.
+
+## Marking rules (phase 3.2)
+
+**Decision:** marking reads only the frozen `ExamSnapshot` that matches the
+session's `package_version`. The live question bank is never consulted.
+
+- MCQ and true/false are all-or-nothing.
+- **Multi-select MCQ is exact-match only.** The selected set must equal the set
+  of correct option ids; selecting every correct option plus an incorrect one
+  scores zero. Partial credit is deliberately not given.
+- SHORT and ESSAY answers are never auto-marked. A written answer without
+  `marks_awarded` sets `needs_manual_marking`; a lecturer enters the mark and
+  the result is recalculated.
+- Unanswered questions score zero, but their marks still count in the total.
+- Re-marking preserves written marks, the original grader and release state.
+- Results are only visible to students after an explicit release action.
+

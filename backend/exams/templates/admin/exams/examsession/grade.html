@@ -1,0 +1,70 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">Exams</a>
+  &rsaquo; <a href="{% url 'admin:exams_examsession_changelist' %}">Exam sessions</a>
+  &rsaquo; <a href="{% url 'admin:exams_examsession_change' session.pk %}">{{ session }}</a>
+  &rsaquo; Written marks
+</div>
+{% endblock %}
+
+{% block content %}
+<h1>Enter written marks</h1>
+
+<table class="module">
+  <tr>
+    <th>Exam</th>
+    <td>{{ session.exam }}</td>
+  </tr>
+  <tr>
+    <th>Student</th>
+    <td>{{ session.student }}</td>
+  </tr>
+  <tr>
+    <th>Status</th>
+    <td>{{ session.get_status_display }}</td>
+  </tr>
+  {% if result %}
+    <tr>
+      <th>Current result</th>
+      <td>
+        {{ result.score }} / {{ result.total }}
+        {% if result.needs_manual_marking %}
+          &mdash; still needs manual marking
+        {% endif %}
+      </td>
+    </tr>
+  {% endif %}
+</table>
+
+<p class="help">
+  Leave a field blank to keep that answer unmarked. Objective questions are
+  marked automatically from the frozen exam snapshot; multi-select questions
+  are exact-match only.
+</p>
+
+{% if rows %}
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <table>
+      {{ form.as_table }}
+    </table>
+    <div class="submit-row">
+      <input type="submit" class="default" value="Save marks and recalculate">
+      <a class="button" href="{% url 'admin:exams_examsession_change' session.pk %}">
+        Cancel
+      </a>
+    </div>
+  </form>
+{% else %}
+  <p>This session has no SHORT or ESSAY answers to mark.</p>
+  <p>
+    <a class="button" href="{% url 'admin:exams_examsession_change' session.pk %}">
+      Back to session
+    </a>
+  </p>
+{% endif %}
+{% endblock %}

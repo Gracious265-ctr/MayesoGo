@@ -13,11 +13,12 @@ from api.serializers import (
     LoginSerializer,
     SessionUploadSerializer,
     StudentExamSerializer,
+    StudentResultSerializer,
     UserBriefSerializer,
 )
 from api.services.authentication import InvalidCredentials, authenticate_user
 from api.throttles import LoginRateThrottle
-from exams.models import Exam
+from exams.models import Exam, Result
 from exams.services.sessions import (
     MAX_SESSION_BYTES,
     SessionDataError,
@@ -151,3 +152,20 @@ class SessionUploadView(APIView):
             )
 
         return Response(result)
+
+
+class ResultListView(generics.ListAPIView):
+    """Released results for the logged-in student only."""
+
+    permission_classes = [IsStudent]
+    serializer_class = StudentResultSerializer
+
+    def get_queryset(self):
+        return (
+            Result.objects.filter(
+                session__student=self.request.user,
+                released=True,
+            )
+            .select_related("session__exam__course")
+            .order_by("-released_at", "id")
+        )

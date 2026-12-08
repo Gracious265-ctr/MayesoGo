@@ -1,0 +1,32 @@
+"""Admin forms for manual marking."""
+
+from django import forms
+
+
+class WrittenMarkingForm(forms.Form):
+    """One optional mark field per SHORT/ESSAY answer.
+
+    A blank field means "not marked yet", which keeps the result flagged for
+    manual marking. The maximum comes from the frozen snapshot.
+    """
+
+    def __init__(self, *args, rows=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rows = list(rows)
+        for answer, maximum in self.rows:
+            self.fields[f"marks_{answer.pk}"] = forms.DecimalField(
+                label=(
+                    f"{answer.question.text[:90]} "
+                    f"(max {maximum})"
+                ),
+                min_value=0,
+                max_value=maximum,
+                max_digits=5,
+                decimal_places=2,
+                required=False,
+                initial=answer.marks_awarded,
+            )
+
+    def iter_marks(self):
+        for answer, _ in self.rows:
+            yield answer, self.cleaned_data.get(f"marks_{answer.pk}")

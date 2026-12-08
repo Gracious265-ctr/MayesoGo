@@ -1,8 +1,13 @@
 from django.contrib import admin, messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import path, reverse
+from django.utils import timezone
 
-from accounts.models import User
+from accounts.models import AuditLog, User
 from config.admin_scoping import LecturerScopedAdminMixin
+from exams.forms import WrittenMarkingForm
 from exams.models import (
     Answer,
     Exam,
@@ -16,6 +21,7 @@ from exams.models import (
     SessionEvent,
     Venue,
 )
+from exams.services.marking import MarkingError, mark_session, written_answers
 from exams.services.publishing import publish_exam, unpublish_exam
 
 
@@ -289,12 +295,86 @@ class ExamSessionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     list_select_related = ("exam", "student")
     date_hierarchy = "started_at"
     inlines = (AnswerInline, SessionEventInline)
+    change_form_template = "admin/exams/examsession/change_form.html"
 
     def has_add_permission(self, request):
         return False
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def get_urls(self):
+        custom = [
+            path(
+                "<path:object_id>/grade/",
+                self.admin_site.admin_view(self.grade_view),
+                name="exams_examsession_grade",
+            )
+        ]
+        return custom + super().get_urls()
+
+    def grade_view(self, request, object_id):
+        session = get_object_or_404(
+            self.get_queryset(request).select_related(
+                "exam", "exam__course", "student"
+            ),
+            pk=object_id,
+        )
+        if not self.has_change_permission(request, session):
+            raise PermissionDenied
+
+        change_url = reverse(
+            "admin:exams_examsession_change", args=[session.pk]
+        )
+        if session.status == ExamSession.Status.IN_PROGRESS:
+            self.message_user(
+                request,
+                "Only a submitted session can be marked.",
+                messages.ERROR,
+            )
+            return redirect(change_url)
+
+        try:
+            rows = written_answers(session)
+        except MarkingError as exc:
+            self.message_user(request, str(exc), messages.ERROR)
+            return redirect(change_url)
+
+        form = WrittenMarkingForm(request.POST or None, rows=rows)
+        if request.method == "POST" and form.is_valid():
+            with transaction.atomic():
+                for answer, marks in form.iter_marks():
+                    answer.marks_awarded = marks
+                    answer.save(update_fields=["marks_awarded"])
+                result = mark_session(
+                    session,
+                    graded_by=request.user,
+                    graded_at=timezone.now(),
+                )
+            self.message_user(
+                request,
+                f"Saved. Score {result.score} / {result.total}."
+                + (
+                    " Some written answers are still unmarked."
+                    if result.needs_manual_marking
+                    else ""
+                ),
+                messages.SUCCESS,
+            )
+            return redirect(change_url)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "session": session,
+            "rows": rows,
+            "form": form,
+            "result": Result.objects.filter(session=session).first(),
+            "title": f"Enter written marks: {session.student} / {session.exam}",
+        }
+        return render(
+            request, "admin/exams/examsession/grade.html", context
+        )
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "student" and self.is_scoped_lecturer(request):
@@ -326,6 +406,7 @@ class ResultAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     )
     raw_id_fields = ("session", "graded_by")
     list_select_related = ("session__student", "session__exam", "graded_by")
+    actions = ("release_results",)
 
     def has_add_permission(self, request):
         return False
@@ -336,6 +417,44 @@ class ResultAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     @admin.display(description="Student")
     def student(self, obj):
         return obj.session.student
+
+    @admin.action(description="Release selected results to students")
+    def release_results(self, request, queryset):
+        skipped = queryset.filter(needs_manual_marking=True).count()
+        ready = queryset.filter(needs_manual_marking=False)
+        released = 0
+        now = timezone.now()
+        for result in ready:
+            if result.released:
+                continue
+            result.released = True
+            result.released_at = now
+            result.save(update_fields=["released", "released_at"])
+            AuditLog.objects.create(
+                actor=request.user,
+                action="results.release",
+                target_type="result",
+                target_id=str(result.pk),
+                detail={
+                    "session_id": str(result.session_id),
+                    "score": str(result.score),
+                    "total": str(result.total),
+                },
+            )
+            released += 1
+
+        if released:
+            self.message_user(
+                request,
+                f"{released} result(s) released.",
+                messages.SUCCESS,
+            )
+        if skipped:
+            self.message_user(
+                request,
+                f"{skipped} result(s) still need manual marking and were not released.",
+                messages.WARNING,
+            )
 
 
 @admin.register(Venue)

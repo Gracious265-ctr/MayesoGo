@@ -23,9 +23,11 @@ from exams.models import (
     Exam,
     ExamQuestion,
     ExamSession,
+    ExamSnapshot,
     Option,
     SessionEvent,
 )
+from exams.services.marking import mark_session
 
 MAX_SESSION_BYTES = 2 * 1024 * 1024
 MAX_ANSWERS = 2000
@@ -110,6 +112,12 @@ def upload_session(*, student, session_id, data, server_time=None):
         raise SessionDataError("Unknown exam.")
     if exam.status != Exam.Status.PUBLISHED:
         raise SessionDataError("This exam is not published.")
+    if not ExamSnapshot.objects.filter(
+        exam_id=exam.pk, package_version=data["package_version"]
+    ).exists():
+        raise SessionDataError(
+            "No published package matches this package_version."
+        )
     if not Enrollment.objects.filter(
         student=student, course_id=exam.course_id
     ).exists():
@@ -215,6 +223,9 @@ def upload_session(*, student, session_id, data, server_time=None):
                 "time_anomaly",
             ]
         )
+
+        if session.status in SUBMITTED_STATUSES:
+            mark_session(session)
 
         answers_total = Answer.objects.filter(session=session).count()
         events_total = SessionEvent.objects.filter(session=session).count()

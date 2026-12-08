@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from accounts.models import User
-from exams.models import Exam, ExamSession, SessionEvent
+from exams.models import Exam, ExamSession, Result, SessionEvent
 from exams.services.sessions import MAX_ANSWERS, MAX_EVENTS
 
 
@@ -135,3 +135,23 @@ class SessionUploadSerializer(serializers.Serializer):
                 {"events": f"At most {MAX_EVENTS} events are allowed."}
             )
         return attrs
+
+
+class StudentResultSerializer(serializers.ModelSerializer):
+    """A released result. Never includes answers or correctness flags."""
+
+    exam = serializers.SerializerMethodField()
+    course = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Result
+        fields = ("id", "exam", "course", "score", "total", "released_at")
+        read_only_fields = fields
+
+    def get_exam(self, obj):
+        exam = obj.session.exam
+        return {"id": exam.pk, "title": exam.title}
+
+    def get_course(self, obj):
+        course = obj.session.exam.course
+        return {"code": course.code, "title": course.title}

@@ -188,6 +188,32 @@ Rules enforced by the server:
 - `synced_at`, `late` and `time_anomaly` are decided by the server.
 - The body must be 2 MB or smaller, with at most 2000 answers and 20000 events.
 
+## Get results
+
+Students see only their own **released** results. Answers, selected options and
+correctness flags are never included.
+
+```bash
+curl -sS http://127.0.0.1:8000/api/results/ \
+  -H "Authorization: Bearer <access token>"
+```
+
+```json
+[
+  {
+    "id": 12,
+    "exam": {"id": 1, "title": "Mid-term"},
+    "course": {"code": "CS101", "title": "Intro"},
+    "score": "9.00",
+    "total": "15.00",
+    "released_at": "2026-12-09T12:00:00+02:00"
+  }
+]
+```
+
+Results still needing manual marking are not released by the admin action.
+Lecturers receive `403`; requests without a token receive `401`.
+
 ## Errors
 
 | Status | When | Body |
