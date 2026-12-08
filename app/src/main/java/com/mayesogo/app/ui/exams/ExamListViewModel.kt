@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mayesogo.app.data.exams.ExamRefreshResult
 import com.mayesogo.app.data.exams.ExamRepository
+import com.mayesogo.app.data.exams.PackageDownloadResult
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.UiTicker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,6 +23,7 @@ data class ExamListUiState(
     val isInitialLoading: Boolean = true,
     val isOffline: Boolean = false,
     val error: String? = null,
+    val downloads: Map<Long, ExamDownloadUi> = emptyMap(),
 )
 
 @HiltViewModel
@@ -38,6 +40,7 @@ class ExamListViewModel @Inject constructor(
     )
 
     private val refreshState = MutableStateFlow(RefreshState())
+    private val downloads = MutableStateFlow<Map<Long, ExamDownloadUi>>(emptyMap())
 
     /**
      * The list always comes from Room. The ticker re-emits every minute so the
@@ -48,7 +51,8 @@ class ExamListViewModel @Inject constructor(
         repository.observeSessions(),
         ticker.ticks(),
         refreshState,
-    ) { exams, sessions, _, refresh ->
+        downloads,
+    ) { exams, sessions, _, refresh, downloadState ->
         ExamListUiState(
             exams = mapExamItems(exams, sessions, timeProvider.nowMillis()),
             isRefreshing = refresh.inProgress,
@@ -57,6 +61,7 @@ class ExamListViewModel @Inject constructor(
                 exams.isEmpty(),
             isOffline = refresh.offline,
             error = refresh.error,
+            downloads = downloadState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -96,6 +101,43 @@ class ExamListViewModel @Inject constructor(
                         offline = false,
                         error = result.message,
                     )
+                }
+            }
+        }
+    }
+
+    /** Download or refresh the package for one exam, with per-card progress. */
+    fun download(examId: Long) {
+        if (downloads.value[examId]?.inProgress == true) return
+        downloads.update { it + (examId to ExamDownloadUi(inProgress = true)) }
+
+        viewModelScope.launch {
+            val result = repository.downloadPackage(examId) { bytesRead, totalBytes ->
+                downloads.update { current ->
+                    current + (
+                        examId to ExamDownloadUi(
+                            inProgress = true,
+                            bytesRead = bytesRead,
+                            totalBytes = totalBytes,
+                        )
+                        )
+                }
+            }
+
+            downloads.update { current ->
+                when (result) {
+                    is PackageDownloadResult.Success,
+                    is PackageDownloadResult.AlreadyDownloaded -> current - examId
+
+                    PackageDownloadResult.Offline -> current + (
+                        examId to ExamDownloadUi(
+                            error = "No connection. Try again when you are online."
+                        )
+                        )
+
+                    is PackageDownloadResult.Error -> current + (
+                        examId to ExamDownloadUi(error = result.message)
+                        )
                 }
             }
         }

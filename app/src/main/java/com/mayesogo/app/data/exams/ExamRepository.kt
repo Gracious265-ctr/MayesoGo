@@ -31,16 +31,27 @@ interface ExamRepository {
     fun observeSessions(): Flow<List<SessionEntity>>
 
     suspend fun refresh(): ExamRefreshResult
+
+    suspend fun downloadPackage(
+        examId: Long,
+        onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit = { _, _ -> },
+    ): PackageDownloadResult
 }
 
 class DefaultExamRepository @Inject constructor(
     private val api: MayesoGoApi,
     private val examDao: ExamDao,
     private val sessionDao: SessionDao,
+    private val packageDownloader: PackageDownloader,
 ) : ExamRepository {
     override fun observeExams(): Flow<List<ExamEntity>> = examDao.observeAll()
 
     override fun observeSessions(): Flow<List<SessionEntity>> = sessionDao.observeAll()
+
+    override suspend fun downloadPackage(
+        examId: Long,
+        onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
+    ): PackageDownloadResult = packageDownloader.download(examId, onProgress)
 
     override suspend fun refresh(): ExamRefreshResult = try {
         val remote = api.exams()

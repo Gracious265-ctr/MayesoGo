@@ -15,6 +15,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.ui.exams.ExamDownloadUi
 import com.mayesogo.app.ui.exams.ExamListItem
 import com.mayesogo.app.ui.exams.ExamListUiState
 import com.mayesogo.app.ui.exams.ExamListViewModel
@@ -131,6 +134,8 @@ fun ExamListScreen(
                     else -> items(state.exams, key = { it.exam.id }) { item ->
                         ExamCard(
                             item = item,
+                            download = state.downloads[item.exam.id],
+                            onDownload = { viewModel.download(item.exam.id) },
                             onClick = { onExamClick(item.exam.id) },
                         )
                     }
@@ -191,7 +196,12 @@ private fun EmptyState(state: ExamListUiState, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun ExamCard(item: ExamListItem, onClick: () -> Unit) {
+private fun ExamCard(
+    item: ExamListItem,
+    download: ExamDownloadUi?,
+    onDownload: () -> Unit,
+    onClick: () -> Unit,
+) {
     val exam = item.exam
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -232,7 +242,53 @@ private fun ExamCard(item: ExamListItem, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+
+            if (download?.inProgress == true) {
+                DownloadProgress(download)
+            } else if (exam.canDownload(item.status)) {
+                Button(
+                    onClick = onDownload,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                ) {
+                    Text(if (exam.isDownloaded) "Update package" else "Download")
+                }
+            }
+
+            download?.error?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
+    }
+}
+
+private fun ExamEntity.canDownload(status: ExamUiStatus): Boolean =
+    status == ExamUiStatus.READY_TO_DOWNLOAD ||
+        (isDownloaded && serverPackageVersion > packageVersion)
+
+@Composable
+private fun DownloadProgress(download: ExamDownloadUi) {
+    val fraction = download.fraction
+    if (fraction != null) {
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = "Downloading… ${(fraction * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    } else {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Text(
+            text = "Downloading…",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

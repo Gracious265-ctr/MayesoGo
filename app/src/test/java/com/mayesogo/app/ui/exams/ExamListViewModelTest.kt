@@ -2,6 +2,7 @@ package com.mayesogo.app.ui.exams
 
 import com.mayesogo.app.data.exams.ExamRefreshResult
 import com.mayesogo.app.data.exams.ExamRepository
+import com.mayesogo.app.data.exams.PackageDownloadResult
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -153,6 +155,46 @@ class ExamListViewModelTest {
     }
 
     @Test
+    fun failedDownloadShowsTheErrorOnTheExam() = runTest {
+        val exam = exam(id = 1, startAt = now + 2 * HOUR)
+        val viewModel = viewModelFor(
+            exams = listOf(exam),
+            downloadResult = PackageDownloadResult.Error(
+                "The downloaded package failed its checksum. Try again."
+            ),
+        )
+
+        viewModel.download(1)
+        advanceUntilIdle()
+
+        val download = viewModel.uiState.value.downloads[1]
+        assertNotNull(download)
+        assertFalse(download!!.inProgress)
+        assertEquals(
+            "The downloaded package failed its checksum. Try again.",
+            download.error,
+        )
+    }
+
+    @Test
+    fun successfulDownloadClearsItsProgressEntry() = runTest {
+        val exam = exam(id = 1, startAt = now + 2 * HOUR)
+        val viewModel = viewModelFor(
+            exams = listOf(exam),
+            downloadResult = PackageDownloadResult.Success(
+                path = "/files/exams/1-v1.mgp",
+                sha256 = "sha-1",
+                version = 1,
+            ),
+        )
+
+        viewModel.download(1)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.downloads.isEmpty())
+    }
+
+    @Test
     fun countdownAndDurationAreHumanReadable() {
         assertEquals("2d 3h", formatCountdown(51 * HOUR))
         assertEquals("2h 5m", formatCountdown(2 * HOUR + 5 * MINUTE))
@@ -176,11 +218,13 @@ class ExamListViewModelTest {
         exams: List<ExamEntity> = emptyList(),
         sessions: List<SessionEntity> = emptyList(),
         refreshResult: ExamRefreshResult = ExamRefreshResult.Success(exams.size),
+        downloadResult: PackageDownloadResult = PackageDownloadResult.AlreadyDownloaded(0),
     ): ExamListViewModel {
         val repository = FakeExamRepository(
             exams = MutableStateFlow(exams),
             sessions = MutableStateFlow(sessions),
             refreshResult = refreshResult,
+            downloadResult = downloadResult,
         )
         val viewModel = ExamListViewModel(
             repository = repository,
@@ -236,12 +280,18 @@ class ExamListViewModelTest {
         private val exams: MutableStateFlow<List<ExamEntity>>,
         private val sessions: MutableStateFlow<List<SessionEntity>>,
         private val refreshResult: ExamRefreshResult,
+        private val downloadResult: PackageDownloadResult,
     ) : ExamRepository {
         override fun observeExams(): Flow<List<ExamEntity>> = exams
 
         override fun observeSessions(): Flow<List<SessionEntity>> = sessions
 
         override suspend fun refresh(): ExamRefreshResult = refreshResult
+
+        override suspend fun downloadPackage(
+            examId: Long,
+            onProgress: (bytesRead: Long, totalBytes: Long?) -> Unit,
+        ): PackageDownloadResult = downloadResult
     }
 
     private companion object {

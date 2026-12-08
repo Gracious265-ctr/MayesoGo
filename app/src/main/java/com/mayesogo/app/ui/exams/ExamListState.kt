@@ -26,6 +26,20 @@ data class ExamListItem(
     val startsInMillis: Long?,
 )
 
+/** Per-exam download state shown by the list. */
+data class ExamDownloadUi(
+    val inProgress: Boolean = false,
+    val bytesRead: Long = 0,
+    val totalBytes: Long? = null,
+    val error: String? = null,
+) {
+    /** Progress from 0 to 1, or null when the server sent no content length. */
+    val fraction: Float?
+        get() = totalBytes
+            ?.takeIf { it > 0 }
+            ?.let { (bytesRead.toFloat() / it).coerceIn(0f, 1f) }
+}
+
 /**
  * Packages are offered from 24 hours before the exam. Before that the exam is
  * only "upcoming"; afterwards an undownloaded exam is "ready to download".

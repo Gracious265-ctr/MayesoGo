@@ -148,3 +148,32 @@ screen only ever reads from it.
 **Trade-off:** the list shows start times in `Africa/Blantyre` regardless of the
 phone's time zone, because the exam schedule is Malawian. Tests pin the clock
 and the ticker through `TimeProvider` and `UiTicker` so they do not sleep.
+
+## Android package download (phase 5.1)
+
+**Decision:** packages are streamed to a `.part` file, checksum-verified, then
+renamed into place before Room records them.
+
+- `PackageStore` writes `filesDir/exams/<examId>-v<version>.mgp`. The body is
+  hashed while it is streamed, and the file is only renamed after the SHA-256
+  matches `X-Package-SHA256`. A mismatch, a dropped connection or a cancelled
+  coroutine deletes the partial file, so an unusable package can never look
+  downloaded. Older versions for the same exam are pruned.
+- A failed download retries twice (three attempts in total) with a one-second
+  and then two-second wait. Only network failures (including a broken body
+  stream) are retried; a checksum failure, HTTP 401/403 or 404 is reported
+  immediately. The downloader returns an offline result after the last attempt.
+- The server-advertised `X-Package-Version` is stored as `packageVersion`.
+  A newer `serverPackageVersion` from a refresh makes the list offer
+  "Update package"; the same version is not downloaded again.
+- The package key is never part of this flow. The only key the phone holds is
+  the one scanned from the invigilator's QR code in phase 5.3, and it is kept
+  in memory for the session.
+- The list shows per-exam progress from the bytes read, including an
+  indeterminate bar when the server does not send a content length.
+
+**Trade-off:** the download worker lives in the ViewModel's scope for now. The
+package survives process death, and a partial file is cleaned up when the
+download coroutine is cancelled. Moving the transfer to WorkManager can come
+with the later session-sync work if downloads need to continue in the
+background.

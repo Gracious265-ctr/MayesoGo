@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,6 +121,28 @@ class ExamDaoTest {
             examDao.getById(1),
         )
         assertNull(examDao.getById(2))
+    }
+
+    @Test
+    fun updatePackageStoresTheVerifiedFileOnly() = runBlocking {
+        examDao.upsert(exam(id = 1, startAt = 1_000, serverPackageVersion = 2))
+
+        examDao.updatePackage(
+            examId = 1,
+            path = "/files/exams/1-v2.mgp",
+            sha256 = "abc123",
+            version = 2,
+            downloadedAt = 9_000,
+        )
+
+        val stored = examDao.getById(1)!!
+        assertEquals("/files/exams/1-v2.mgp", stored.packagePath)
+        assertEquals("abc123", stored.packageSha256)
+        assertEquals(2, stored.packageVersion)
+        assertEquals(9_000L, stored.downloadedAt)
+        assertTrue(stored.isDownloaded)
+        assertEquals("Exam 1", stored.title)
+        assertEquals(1_000L, stored.startAt)
     }
 
     @Test
