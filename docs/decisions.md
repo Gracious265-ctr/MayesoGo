@@ -177,3 +177,35 @@ package survives process death, and a partial file is cleaned up when the
 download coroutine is cancelled. Moving the transfer to WorkManager can come
 with the later session-sync work if downloads need to continue in the
 background.
+
+## Android package decryption (phase 5.2)
+
+**Decision:** decryption and JSON parsing are one small, testable step, and the
+parser refuses any package that contains answer data.
+
+- `ExamCrypto` decrypts the layout the backend writes: a 12-byte nonce followed
+  by AES-256-GCM ciphertext and its tag, using `AES/GCM/NoPadding` with a
+  128-bit tag. It then gunzips the plaintext and parses the JSON into
+  `ExamPackage`, `PackageQuestion`, `PackageOption` and the location models.
+- The key array is zeroed in a `finally` block on both success and failure, so
+  a caller cannot reuse it by accident. The key is only ever held in memory;
+  it is never written to Room, a file or a log.
+- Wrong keys, tampered nonces/ciphertext and truncated blobs throw
+  `ExamPackageDecryptionException`. Valid ciphertext with malformed gzip, JSON,
+  a missing field, an unknown `qtype` or an unsupported format version throws
+  `ExamPackageFormatException`. Messages never include the key or plaintext.
+- The parser walks the JSON and rejects any object with an `is_correct` key,
+  even before deserialisation. The backend already strips correctness flags;
+  this is a second line of defence so a server regression cannot leak answers
+  into the phone's memory. Question text that merely mentions the word is
+  still allowed because only keys are checked.
+- `expectedExamId` lets phase 5.3 reject a package that does not belong to the
+  exam the student selected, independent of the QR payload check.
+- The Django `crypto_test_vector` output is copied verbatim into the unit test.
+  It proves that Python's `AESGCM` (nonce + ciphertext + tag) and Android's
+  `Cipher` agree. A separate test builds a gzipped package in Kotlin to cover
+  the full file format.
+
+**Trade-off:** the decrypted JSON is briefly a `String` in memory, which Kotlin
+cannot zero. Everything that can be zeroed (the key and decrypted bytes) is
+zeroed, and the plaintext is never logged or persisted.
