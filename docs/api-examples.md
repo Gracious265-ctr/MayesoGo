@@ -117,6 +117,77 @@ Only published exams on the student's courses are served. Anything else is
 `404`, whether the exam is a draft, was never built, or belongs to another
 course.
 
+## Upload a session
+
+The phone generates the session UUID and uploads the whole attempt with `PUT`.
+Uploads are idempotent: sending the same body again changes nothing.
+
+```bash
+curl -sS -X PUT http://127.0.0.1:8000/api/sessions/<uuid>/ \
+  -H "Authorization: Bearer <access token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "exam_id": 1,
+    "device_id": "android-abc123",
+    "app_version": "1.0",
+    "package_version": 1,
+    "seed": 84213,
+    "started_at": "2026-12-09T08:58:00+02:00",
+    "submitted_at": "2026-12-09T09:58:00+02:00",
+    "status": "SUBMITTED",
+    "start_location": {
+      "lat": -15.3833, "lng": 35.3333,
+      "accuracy_m": 4.5, "is_mock": false
+    },
+    "answers": [
+      {
+        "question_id": 7,
+        "selection": [21],
+        "text": "",
+        "answered_at": "2026-12-09T09:10:00+02:00",
+        "revision": 3
+      }
+    ],
+    "events": [
+      {
+        "seq": 1,
+        "type": "LOCATION_CHECK",
+        "at": "2026-12-09T09:00:00+02:00",
+        "lat": -15.3833, "lng": 35.3333,
+        "accuracy_m": 4.5, "is_mock": false, "inside_area": true
+      }
+    ]
+  }'
+```
+
+```json
+{
+  "session_id": "<uuid>",
+  "status": "RECEIVED",
+  "session_status": "SUBMITTED",
+  "server_time": "2026-12-09T10:01:12.345678+00:00",
+  "late": false,
+  "answers_received": 1,
+  "events_received": 1,
+  "answers_total": 1,
+  "events_total": 1
+}
+```
+
+Rules enforced by the server:
+
+- The token's student must own the session UUID, and must be enrolled in the
+  exam's course. Another student gets `403`.
+- The exam must be published; `started_at` must be between
+  `start_at − grace_minutes` and `end_at`.
+- One session per `(exam, student)`. A second UUID for the same exam is `400`.
+- Each answer's question must belong to the exam, and each selected option must
+  belong to that question.
+- Answers keep the highest `revision`; older revisions are ignored.
+- Events ignore an existing `(session, seq)` pair, so retries do not duplicate.
+- `synced_at`, `late` and `time_anomaly` are decided by the server.
+- The body must be 2 MB or smaller, with at most 2000 answers and 20000 events.
+
 ## Errors
 
 | Status | When | Body |
@@ -124,6 +195,9 @@ course.
 | 400 | neither identifier, both identifiers, or a missing password | field errors |
 | 401 | unknown account, wrong password or inactive account | `{"detail": "Invalid credentials."}` |
 | 401 | expired or invalid refresh token | `{"detail": "...", "code": "token_not_valid"}` |
+| 403 | uploading another student's session or a course you are not enrolled in | `{"detail": "..."}` |
+| 400 | invalid session payload (window, unknown question/option, duplicate session, submitted time missing) | `{"detail": "..."}` or field errors |
+| 413 | session payload over 2 MB | `{"detail": "..."}` |
 | 429 | more than 10 login attempts per minute from one IP | `{"detail": "Request was throttled. ..."}` |
 
 Throttle counters use Django's cache. The development default is per process;

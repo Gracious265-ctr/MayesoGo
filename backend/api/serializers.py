@@ -1,7 +1,8 @@
 from rest_framework import serializers
 
 from accounts.models import User
-from exams.models import Exam
+from exams.models import Exam, ExamSession, SessionEvent
+from exams.services.sessions import MAX_ANSWERS, MAX_EVENTS
 
 
 class LoginSerializer(serializers.Serializer):
@@ -69,3 +70,68 @@ class StudentExamSerializer(serializers.ModelSerializer):
             "radius_m": venue.radius_m if venue is not None else None,
             "wifi_name": venue.wifi_name if venue is not None else "",
         }
+
+
+class StartLocationSerializer(serializers.Serializer):
+    lat = serializers.FloatField()
+    lng = serializers.FloatField()
+    accuracy_m = serializers.FloatField(required=False, allow_null=True)
+    is_mock = serializers.BooleanField(default=False)
+
+
+class AnswerUploadSerializer(serializers.Serializer):
+    question_id = serializers.IntegerField()
+    selection = serializers.ListField(
+        child=serializers.IntegerField(), required=False, default=list
+    )
+    text = serializers.CharField(required=False, allow_blank=True, default="")
+    answered_at = serializers.DateTimeField(required=False, allow_null=True)
+    revision = serializers.IntegerField(min_value=0, default=0)
+
+
+class EventUploadSerializer(serializers.Serializer):
+    seq = serializers.IntegerField(min_value=0)
+    type = serializers.ChoiceField(choices=SessionEvent.Type.choices)
+    at = serializers.DateTimeField()
+    lat = serializers.FloatField(required=False, allow_null=True)
+    lng = serializers.FloatField(required=False, allow_null=True)
+    accuracy_m = serializers.FloatField(required=False, allow_null=True)
+    is_mock = serializers.BooleanField(default=False)
+    inside_area = serializers.BooleanField(required=False, allow_null=True)
+
+
+class SessionUploadSerializer(serializers.Serializer):
+    exam_id = serializers.IntegerField()
+    device_id = serializers.CharField(max_length=100)
+    app_version = serializers.CharField(
+        required=False, allow_blank=True, max_length=20, default=""
+    )
+    package_version = serializers.IntegerField(min_value=0)
+    seed = serializers.IntegerField()
+    started_at = serializers.DateTimeField()
+    submitted_at = serializers.DateTimeField(required=False, allow_null=True)
+    status = serializers.ChoiceField(choices=ExamSession.Status.choices)
+    start_location = StartLocationSerializer(required=False, allow_null=True)
+    answers = AnswerUploadSerializer(many=True, required=False, default=list)
+    events = EventUploadSerializer(many=True, required=False, default=list)
+
+    def validate(self, attrs):
+        submitted_statuses = {
+            ExamSession.Status.SUBMITTED,
+            ExamSession.Status.AUTO_SUBMITTED,
+        }
+        if attrs["status"] in submitted_statuses and not attrs.get(
+            "submitted_at"
+        ):
+            raise serializers.ValidationError(
+                {"submitted_at": "A submitted session needs a submitted_at time."}
+            )
+        if len(attrs.get("answers") or []) > MAX_ANSWERS:
+            raise serializers.ValidationError(
+                {"answers": f"At most {MAX_ANSWERS} answers are allowed."}
+            )
+        if len(attrs.get("events") or []) > MAX_EVENTS:
+            raise serializers.ValidationError(
+                {"events": f"At most {MAX_EVENTS} events are allowed."}
+            )
+        return attrs

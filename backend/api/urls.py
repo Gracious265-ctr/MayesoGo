@@ -1,6 +1,12 @@
 from django.urls import path
 
-from api.views import ExamListView, ExamPackageView, LoginView, RefreshView
+from api.views import (
+    ExamListView,
+    ExamPackageView,
+    LoginView,
+    RefreshView,
+    SessionUploadView,
+)
 
 urlpatterns = [
     path("auth/login", LoginView.as_view(), name="auth-login"),
@@ -10,5 +16,10 @@ urlpatterns = [
         "exams/<int:pk>/package/",
         ExamPackageView.as_view(),
         name="exam-package",
+    ),
+    path(
+        "sessions/<uuid:pk>/",
+        SessionUploadView.as_view(),
+        name="session-upload",
     ),
 ]

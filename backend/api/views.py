@@ -9,10 +9,21 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from api.permissions import IsStudent
-from api.serializers import LoginSerializer, StudentExamSerializer, UserBriefSerializer
+from api.serializers import (
+    LoginSerializer,
+    SessionUploadSerializer,
+    StudentExamSerializer,
+    UserBriefSerializer,
+)
 from api.services.authentication import InvalidCredentials, authenticate_user
 from api.throttles import LoginRateThrottle
 from exams.models import Exam
+from exams.services.sessions import (
+    MAX_SESSION_BYTES,
+    SessionDataError,
+    SessionPermissionError,
+    upload_session,
+)
 
 
 class LoginView(APIView):
@@ -96,3 +107,47 @@ class ExamPackageView(APIView):
             f'attachment; filename="exam-{exam.pk}-v{snapshot.package_version}.mgp"'
         )
         return response
+
+
+class SessionUploadView(APIView):
+    """Idempotent PUT of a whole exam session from the phone."""
+
+    permission_classes = [IsStudent]
+
+    def put(self, request, pk):
+        raw_length = request.META.get("CONTENT_LENGTH")
+        if raw_length:
+            try:
+                length = int(raw_length)
+            except (TypeError, ValueError):
+                length = 0
+            if length > MAX_SESSION_BYTES:
+                return Response(
+                    {
+                        "detail": (
+                            "The session payload must be "
+                            f"{MAX_SESSION_BYTES} bytes or smaller."
+                        )
+                    },
+                    status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                )
+
+        serializer = SessionUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            result = upload_session(
+                student=request.user,
+                session_id=pk,
+                data=serializer.validated_data,
+            )
+        except SessionPermissionError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN
+            )
+        except SessionDataError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return Response(result)
