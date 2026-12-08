@@ -1,8 +1,34 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+// The API host is machine-specific, so it stays out of version control.
+// Set `mayesogo.apiBaseUrl` (debug) in local.properties; 10.0.2.2 is the
+// emulator's alias for the host loopback. Release builds must use HTTPS.
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+val debugApiBaseUrl: String =
+    localProperties.getProperty("mayesogo.apiBaseUrl") ?: "http://10.0.2.2:8000/"
+val releaseApiBaseUrl: String =
+    localProperties.getProperty("mayesogo.releaseApiBaseUrl")
+        ?: "https://api.mayesogo.example/"
+require(debugApiBaseUrl.endsWith("/")) {
+    "mayesogo.apiBaseUrl must end with a slash."
+}
+require(releaseApiBaseUrl.startsWith("https://")) {
+    "mayesogo.releaseApiBaseUrl must use HTTPS."
+}
+require(releaseApiBaseUrl.endsWith("/")) {
+    "mayesogo.releaseApiBaseUrl must end with a slash."
 }
 
 android {
@@ -22,7 +48,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "API_BASE_URL", "\"$debugApiBaseUrl\"")
+        }
         release {
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -35,6 +65,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -75,6 +106,7 @@ dependencies {
     ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

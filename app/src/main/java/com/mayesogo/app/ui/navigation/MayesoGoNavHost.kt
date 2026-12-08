@@ -1,7 +1,12 @@
 package com.mayesogo.app.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -11,31 +16,55 @@ import androidx.navigation.navArgument
 import com.mayesogo.app.ui.screens.ExamDetailScreen
 import com.mayesogo.app.ui.screens.ExamListScreen
 import com.mayesogo.app.ui.screens.LoginScreen
+import com.mayesogo.app.ui.session.SessionViewModel
 
 @Composable
 fun MayesoGoNavHost(
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
+    sessionViewModel: SessionViewModel = hiltViewModel(),
 ) {
+    val session by sessionViewModel.session.collectAsState()
+    val startDestination = remember {
+        if (sessionViewModel.session.value != null) Routes.EXAMS else Routes.LOGIN
+    }
+
+    // The token store is the single source of truth: signing in or out, or a
+    // failed refresh, moves the whole navigation stack.
+    LaunchedEffect(session) {
+        val route = navController.currentDestination?.route
+        when {
+            session == null && route != null && route != Routes.LOGIN -> {
+                navController.navigate(Routes.LOGIN) {
+                    popUpTo(Routes.EXAMS) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+
+            session != null && route == Routes.LOGIN -> {
+                navController.navigate(Routes.EXAMS) {
+                    popUpTo(Routes.LOGIN) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
-        startDestination = Routes.LOGIN,
+        startDestination = startDestination,
         modifier = modifier,
     ) {
         composable(Routes.LOGIN) {
-            LoginScreen(
-                onPreviewExams = {
-                    navController.navigate(Routes.EXAMS) {
-                        popUpTo(Routes.LOGIN) { inclusive = true }
-                    }
-                },
-            )
+            LoginScreen()
         }
         composable(Routes.EXAMS) {
             ExamListScreen(
                 onExamClick = { examId ->
                     navController.navigate(Routes.exam(examId))
                 },
+                onSignOut = sessionViewModel::logout,
+                studentId = session?.studentId,
             )
         }
         composable(

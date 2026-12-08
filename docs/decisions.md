@@ -86,3 +86,31 @@ uses 2.60.1.
 KSP is new enough to register generated sources through the AGP source sets
 API. It is a compatibility switch, not a design choice.
 
+
+## Android auth and transport (phase 4.2)
+
+**Decision:** tokens are stored by a small Android Keystore AES-256-GCM wrapper
+in SharedPreferences, and the session flow drives navigation.
+
+- `androidx.security:security-crypto` is deprecated, so it is not used. The
+  wrapper encrypts a JSON `StoredSession` with a non-exportable AES key and
+  stores `base64(iv).base64(ciphertext)`; the GCM tag is part of the ciphertext.
+  A corrupted or undecryptable value is deleted rather than crashing startup.
+- The access and refresh tokens never touch Logcat, `BuildConfig` or files.
+  Debug HTTP logging is `BASIC`, which does not print bodies or headers.
+- The API base URL is a `BuildConfig` field: debug from `local.properties`
+  (LAN address for a phone, `10.0.2.2` for the emulator), release HTTPS only.
+  Cleartext is permitted by a debug-only network security config.
+- One `OkHttp Authenticator` refreshes on a 401 and retries once. It skips
+  `/auth/login` and `/auth/refresh`, so bad credentials cannot trigger a refresh
+  loop. A 401/403 from the refresh endpoint signs the student out; an offline
+  failure keeps the tokens so the retry can happen later.
+- `TokenStore.session` is the single source of truth. The NavHost observes it,
+  which keeps login, logout and an expired refresh consistent across screens.
+- The end-to-end test uses the real Keystore and the live backend, but it is
+  opt-in via instrumentation arguments so ordinary CI runs stay offline.
+
+**Trade-off:** reading and decrypting the session happens synchronously when
+the store is first created, so the app can decide its start destination without
+a loading flash. The payload is small and the Keystore call is local. Token
+writes are moved to `Dispatchers.IO`.

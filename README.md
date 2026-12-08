@@ -16,8 +16,9 @@ server; correct answers never leave it.
 Backend phases 1 and 2 and the session-upload and marking parts of phase 3 are
 complete: models and migrations, lecturer-scoped admin, login/refresh, exam
 packages, the invigilator QR page, idempotent session upload, snapshot marking
-and released results. Android phase 4.1 is complete: Room entities and DAOs,
-Hilt, navigation and the login placeholder.
+and released results. Android phases 4.1 and 4.2 are complete: Room entities
+and DAOs, Hilt, navigation, Retrofit networking, Keystore-backed token storage
+and the working student login screen.
 
 See `docs/scaffold-audit.md` for the pre-Phase-1 audit and
 `docs/implementation-plan.md` for the remaining phases.
