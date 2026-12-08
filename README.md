@@ -98,6 +98,7 @@ python manage.py test
 | `docs/schema.sql` | Reference PostgreSQL schema |
 | `docs/scaffold-audit.md` | Audit of the generated scaffold |
 | `docs/api-examples.md` | Login, refresh and error examples with curl |
+| `docs/crypto-test-vector.md` | Fixed AES-GCM vector and per-exam key derivation |
 | `docs/android-dependencies.md` | Intended Android library stack |
 
 ## Rules
