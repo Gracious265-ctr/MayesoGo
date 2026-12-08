@@ -1,0 +1,8 @@
+Django>=5.0
+djangorestframework
+djangorestframework-simplejwt
+psycopg[binary]
+cryptography
+openpyxl
+reportlab
+django-cors-headers
