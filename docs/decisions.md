@@ -114,3 +114,37 @@ in SharedPreferences, and the session flow drives navigation.
 the store is first created, so the app can decide its start destination without
 a loading flash. The payload is small and the Keystore call is local. Token
 writes are moved to `Dispatchers.IO`.
+
+## Android exam list (phase 4.3)
+
+**Decision:** the exam list is a Room cache. A refresh writes to Room and the
+screen only ever reads from it.
+
+- `DefaultExamRepository.refresh()` fetches `GET /api/exams/`, maps the DTO to
+  `ExamEntity` and upserts it. Refresh never touches the package columns:
+  `ExamDao.upsertFetched` copies `packagePath`, `packageSha256`,
+  `packageVersion` and `downloadedAt` from the existing row, so a metadata
+  refresh cannot make a verified package look missing.
+- Exams the server no longer lists are pruned, except exams that have a local
+  session. The attempt history must stay readable offline even after the exam
+  is unpublished.
+- State chips are derived from the newest local session, then from the exam:
+  a session wins (`In progress`, `Submitted`, `Synced`), otherwise the exam is
+  `Closed` after `end_at`, `Downloaded` when the package is on disk,
+  `Ready to download` from 24 hours before `start_at`, and `Upcoming` before
+  that. `Closed` is an addition to the six chips in the plan; showing an
+  undownloaded past exam as `Upcoming` would be wrong.
+- The 24-hour download window is a client-side presentation choice. The backend
+  serves the package whenever the exam is published; phase 5.1 decides when to
+  actually download.
+- The countdown is recomputed from a one-minute ticker in the ViewModel, so the
+  screen has no timer and the "starts in" text stays current.
+- A failed refresh keeps the cached list. With data on screen the failure is a
+  small offline banner; with an empty cache it is the empty state with a retry
+  button. A successful refresh clears the banner.
+- The first visit triggers a refresh automatically; pull-to-refresh or the retry
+  button is explicit afterwards.
+
+**Trade-off:** the list shows start times in `Africa/Blantyre` regardless of the
+phone's time zone, because the exam schedule is Malawian. Tests pin the clock
+and the ticker through `TimeProvider` and `UiTicker` so they do not sleep.

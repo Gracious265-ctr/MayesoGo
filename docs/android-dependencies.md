@@ -23,6 +23,7 @@ builds with, not just an intention.
 | Network | Retrofit / converter-gson | 2.11.0 |
 | Network | OkHttp logging interceptor | 4.12.0 |
 | Test | OkHttp MockWebServer | 4.12.0 |
+| Test | `kotlinx-coroutines-test` | 1.9.0 |
 
 Package name: `com.mayesogo.app` | minSdk 26 | compileSdk 37.
 
@@ -78,6 +79,18 @@ adb reverse tcp:8000 tcp:8000
 ```
 
 Without the runner arguments the device test is skipped.
+
+### Exam list tests
+
+- `ExamListViewModelTest` (JVM) covers the status mapping (upcoming, ready,
+  downloaded, in progress, submitted, synced, closed), the countdown text and
+  the offline/error refresh states.
+- `ExamDaoTest` (device) checks that a refresh keeps the downloaded package,
+  prunes unpublished exams without losing exams that have a local session, and
+  returns exams in start order.
+- `ExamListDeviceTest` is opt-in like the auth device test. It logs in, refreshes
+  the live list into Room, reopens the database without any network call, and
+  checks the cached exams are still there.
 
 ## Build notes
 

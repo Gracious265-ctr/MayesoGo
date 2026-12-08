@@ -1,0 +1,251 @@
+package com.mayesogo.app.ui.exams
+
+import com.mayesogo.app.data.exams.ExamRefreshResult
+import com.mayesogo.app.data.exams.ExamRepository
+import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.local.entity.SessionStatus
+import com.mayesogo.app.data.local.entity.SyncStatus
+import com.mayesogo.app.platform.time.TimeProvider
+import com.mayesogo.app.platform.time.UiTicker
+import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ExamListViewModelTest {
+    private val now = Instant.parse("2026-12-08T06:00:00Z").toEpochMilli()
+    private val mainDispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(mainDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun examBeforeTheDownloadWindowIsUpcoming() = runTest {
+        val exam = exam(id = 1, startAt = now + 48 * HOUR)
+
+        val state = viewModelFor(listOf(exam)).uiState.value
+
+        assertEquals(ExamUiStatus.UPCOMING, state.exams.single().status)
+        assertEquals(48 * HOUR, state.exams.single().startsInMillis)
+    }
+
+    @Test
+    fun examInsideTheDownloadWindowIsReadyToDownload() = runTest {
+        val exam = exam(id = 1, startAt = now + 2 * HOUR)
+
+        val state = viewModelFor(listOf(exam)).uiState.value
+
+        assertEquals(ExamUiStatus.READY_TO_DOWNLOAD, state.exams.single().status)
+    }
+
+    @Test
+    fun downloadedExamShowsDownloaded() = runTest {
+        val exam = exam(id = 1, startAt = now + 2 * HOUR, downloaded = true)
+
+        val state = viewModelFor(listOf(exam)).uiState.value
+
+        assertEquals(ExamUiStatus.DOWNLOADED, state.exams.single().status)
+    }
+
+    @Test
+    fun startedExamThatWasNotDownloadedStaysReady() = runTest {
+        val exam = exam(
+            id = 1,
+            startAt = now - 10 * MINUTE,
+            endAt = now + 50 * MINUTE,
+        )
+
+        val state = viewModelFor(listOf(exam)).uiState.value
+
+        assertEquals(ExamUiStatus.READY_TO_DOWNLOAD, state.exams.single().status)
+        assertNull("A started exam has no countdown", state.exams.single().startsInMillis)
+    }
+
+    @Test
+    fun pastExamWithoutASessionIsClosed() = runTest {
+        val exam = exam(
+            id = 1,
+            startAt = now - 2 * HOUR,
+            endAt = now - HOUR,
+        )
+
+        val state = viewModelFor(listOf(exam)).uiState.value
+
+        assertEquals(ExamUiStatus.CLOSED, state.exams.single().status)
+    }
+
+    @Test
+    fun theNewestSessionDecidesTheExamState() = runTest {
+        val exams = listOf(
+            exam(id = 1, startAt = now - 30 * MINUTE),
+            exam(id = 2, startAt = now - 3 * HOUR, endAt = now - HOUR),
+            exam(id = 3, startAt = now - 5 * HOUR, endAt = now - 2 * HOUR),
+        )
+        val sessions = listOf(
+            session(examId = 1, status = SessionStatus.IN_PROGRESS),
+            session(examId = 2, status = SessionStatus.SUBMITTED),
+            session(
+                examId = 3,
+                status = SessionStatus.SUBMITTED,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+
+        val state = viewModelFor(exams, sessions).uiState.value
+
+        val statuses = state.exams.associate { it.exam.id to it.status }
+        assertEquals(ExamUiStatus.IN_PROGRESS, statuses[1])
+        assertEquals(ExamUiStatus.SUBMITTED, statuses[2])
+        assertEquals(ExamUiStatus.SYNCED, statuses[3])
+    }
+
+    @Test
+    fun offlineRefreshKeepsTheCachedList() = runTest {
+        val exam = exam(id = 1, startAt = now + 2 * HOUR)
+
+        val state = viewModelFor(
+            exams = listOf(exam),
+            refreshResult = ExamRefreshResult.Offline,
+        ).uiState.value
+
+        assertEquals(1, state.exams.size)
+        assertTrue(state.isOffline)
+        assertFalse(state.isInitialLoading)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun failedRefreshSurfacesTheMessage() = runTest {
+        val state = viewModelFor(
+            refreshResult = ExamRefreshResult.Error("Could not load exams (HTTP 500)."),
+        ).uiState.value
+
+        assertTrue(state.exams.isEmpty())
+        assertFalse(state.isOffline)
+        assertEquals("Could not load exams (HTTP 500).", state.error)
+    }
+
+    @Test
+    fun countdownAndDurationAreHumanReadable() {
+        assertEquals("2d 3h", formatCountdown(51 * HOUR))
+        assertEquals("2h 5m", formatCountdown(2 * HOUR + 5 * MINUTE))
+        assertEquals("42m", formatCountdown(42 * MINUTE))
+        assertEquals("<1m", formatCountdown(30_000))
+
+        assertEquals("1h 30m", formatDuration(90))
+        assertEquals("2h", formatDuration(120))
+        assertEquals("45m", formatDuration(45))
+    }
+
+    @Test
+    fun startTimeIsShownInBlantyreTime() {
+        // 06:00 UTC is 08:00 in Malawi (CAT, no daylight saving).
+        val startUtc = Instant.parse("2026-12-10T06:00:00Z").toEpochMilli()
+
+        assertEquals("Thu 10 Dec, 08:00", formatStartTime(startUtc))
+    }
+
+    private fun TestScope.viewModelFor(
+        exams: List<ExamEntity> = emptyList(),
+        sessions: List<SessionEntity> = emptyList(),
+        refreshResult: ExamRefreshResult = ExamRefreshResult.Success(exams.size),
+    ): ExamListViewModel {
+        val repository = FakeExamRepository(
+            exams = MutableStateFlow(exams),
+            sessions = MutableStateFlow(sessions),
+            refreshResult = refreshResult,
+        )
+        val viewModel = ExamListViewModel(
+            repository = repository,
+            timeProvider = TimeProvider { now },
+            ticker = UiTicker { flowOf(Unit) },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        advanceUntilIdle()
+        return viewModel
+    }
+
+    private fun exam(
+        id: Long,
+        startAt: Long,
+        endAt: Long = startAt + HOUR,
+        downloaded: Boolean = false,
+    ) = ExamEntity(
+        id = id,
+        title = "Exam $id",
+        courseCode = "CS$id",
+        courseTitle = "Course $id",
+        startAt = startAt,
+        endAt = endAt,
+        durationMinutes = 60,
+        graceMinutes = 10,
+        packagePath = if (downloaded) "/files/exams/$id.mgp" else null,
+        packageSha256 = if (downloaded) "sha-$id" else null,
+        packageVersion = if (downloaded) 1 else 0,
+        serverPackageVersion = 1,
+    )
+
+    private fun session(
+        examId: Long,
+        status: String,
+        syncStatus: String = SyncStatus.PENDING,
+    ) = SessionEntity(
+        id = "session-$examId",
+        examId = examId,
+        deviceId = "device-1",
+        seed = 7,
+        packageVersion = 1,
+        startedAt = now - 10 * MINUTE,
+        deadlineAt = now + 50 * MINUTE,
+        elapsedRealtimeAnchor = 0,
+        bootCount = 1,
+        status = status,
+        syncStatus = syncStatus,
+    )
+
+    private class FakeExamRepository(
+        private val exams: MutableStateFlow<List<ExamEntity>>,
+        private val sessions: MutableStateFlow<List<SessionEntity>>,
+        private val refreshResult: ExamRefreshResult,
+    ) : ExamRepository {
+        override fun observeExams(): Flow<List<ExamEntity>> = exams
+
+        override fun observeSessions(): Flow<List<SessionEntity>> = sessions
+
+        override suspend fun refresh(): ExamRefreshResult = refreshResult
+    }
+
+    private companion object {
+        const val MINUTE = 60_000L
+        const val HOUR = 60 * MINUTE
+    }
+}
