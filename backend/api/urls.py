@@ -1,8 +1,14 @@
 from django.urls import path
 
-from api.views import LoginView, RefreshView
+from api.views import ExamListView, ExamPackageView, LoginView, RefreshView
 
 urlpatterns = [
     path("auth/login", LoginView.as_view(), name="auth-login"),
     path("auth/refresh", RefreshView.as_view(), name="auth-refresh"),
+    path("exams/", ExamListView.as_view(), name="exam-list"),
+    path(
+        "exams/<int:pk>/package/",
+        ExamPackageView.as_view(),
+        name="exam-package",
+    ),
 ]

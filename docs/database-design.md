@@ -37,9 +37,9 @@ erDiagram
 | `courses` / `enrollments` | Who teaches and who takes what | `code`, `lecturer`, UNIQUE(student, course) |
 | `questions` / `options` | Question bank | `qtype`, `marks`, `topic`, `options.is_correct` (server only) |
 | `venues` | Reusable exam locations | `name`, `latitude`, `longitude`, `radius_m`, `wifi_name`, `is_active` |
-| `exams` | Scheduled exam and its rules | `start_at`, `end_at`, `duration_minutes`, `venue`, `location_mode`, `key_salt`, `package_version`, `package_sha256`, `published_at`, `grace_minutes`, `results_release_at` |
+| `exams` | Scheduled exam and its rules | `start_at`, `end_at`, `duration_minutes`, `venue`, `location_mode`, `key_salt`, `package_version`, `package_sha256`, `published_at`, `grace_minutes`, `results_release_at`, `randomize`, `instructions` |
 | `exam_questions` | Questions chosen for an exam | `position`, `marks`, UNIQUE(exam, question) |
-| `exam_snapshots` | Frozen content at publish | `package_version`, `snapshot` (JSON), UNIQUE(exam, package_version) |
+| `exam_snapshots` | Frozen content at publish | `package_version`, `snapshot` (JSON), `package` (encrypted bytes), UNIQUE(exam, package_version) |
 | `exam_invigilators` | Who may open the exam QR page | `exam`, `user`, `venue`, UNIQUE(exam, user) |
 | `exam_sessions` | One student's attempt | UUID, `seed`, `app_version`, `package_version`, `started_at`, `submitted_at`, `synced_at`, `late`, `time_anomaly`, `extra_minutes`, UNIQUE(exam, student) |
 | `answers` | Latest answer per question | `selection` (JSON list of option IDs), `text`, `answered_at`, `revision`, `marks_awarded`, UNIQUE(session, question) |

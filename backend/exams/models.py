@@ -86,6 +86,7 @@ class Exam(models.Model):
     grace_minutes = models.PositiveIntegerField(default=10)
     results_release_at = models.DateTimeField(null=True, blank=True)
     randomize = models.BooleanField(default=True)
+    instructions = models.TextField(blank=True)
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.DRAFT
     )
@@ -125,6 +126,10 @@ class ExamSnapshot(models.Model):
     exam = models.ForeignKey(Exam, on_delete=models.CASCADE, related_name="snapshots")
     package_version = models.PositiveIntegerField()
     snapshot = models.JSONField()
+    # The encrypted bytes handed to the app. Kept so the SHA-256 advertised at
+    # publish time always matches what is served, even though AES-GCM uses a
+    # fresh random nonce for every package.
+    package = models.BinaryField(default=b"")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

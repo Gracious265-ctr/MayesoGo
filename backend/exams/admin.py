@@ -1,4 +1,5 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 
 from accounts.models import User
 from config.admin_scoping import LecturerScopedAdminMixin
@@ -15,12 +16,38 @@ from exams.models import (
     SessionEvent,
     Venue,
 )
+from exams.services.publishing import publish_exam, unpublish_exam
+
+
+def question_is_frozen(question) -> bool:
+    """True when a published exam uses this question, so it must not change."""
+    return (
+        question is not None
+        and question.examquestion_set.filter(
+            exam__status=Exam.Status.PUBLISHED
+        ).exists()
+    )
 
 
 class OptionInline(admin.TabularInline):
     model = Option
     extra = 1
     fields = ("text", "is_correct", "position")
+
+    def has_add_permission(self, request, obj=None):
+        if question_is_frozen(obj):
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        if question_is_frozen(obj):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if question_is_frozen(obj):
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(Question)
@@ -36,6 +63,16 @@ class QuestionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     def short_text(self, obj):
         return obj.text[:70]
 
+    def get_readonly_fields(self, request, obj=None):
+        if question_is_frozen(obj):
+            return [field.name for field in self.model._meta.fields]
+        return self.readonly_fields
+
+    def has_delete_permission(self, request, obj=None):
+        if question_is_frozen(obj):
+            return False
+        return super().has_delete_permission(request, obj)
+
     def save_model(self, request, obj, form, change):
         if not change:
             obj.created_by = request.user
@@ -48,6 +85,21 @@ class ExamQuestionInline(admin.TabularInline):
     fields = ("question", "position", "marks")
     raw_id_fields = ("question",)
     ordering = ("position",)
+
+    def has_add_permission(self, request, obj=None):
+        if obj is not None and obj.status == Exam.Status.PUBLISHED:
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and obj.status == Exam.Status.PUBLISHED:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.status == Exam.Status.PUBLISHED:
+            return False
+        return super().has_delete_permission(request, obj)
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         user = request.user
@@ -70,6 +122,7 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         "end_at",
         "status",
         "package_version",
+        "package_sha256",
         "venue",
     )
     list_filter = ("status", "location_mode", "course")
@@ -78,6 +131,7 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     date_hierarchy = "start_at"
     raw_id_fields = ("venue",)
     inlines = (ExamQuestionInline,)
+    actions = ("publish_selected", "unpublish_selected")
     readonly_fields = (
         "key_salt",
         "package_version",
@@ -96,6 +150,7 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
                     "duration_minutes",
                     "status",
                     "randomize",
+                    "instructions",
                 )
             },
         ),
@@ -115,6 +170,59 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
             {"fields": ("key_salt", "package_version", "package_sha256", "published_at")},
         ),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.status == Exam.Status.PUBLISHED:
+            fields += [
+                field.name
+                for field in self.model._meta.fields
+                if field.name not in fields
+            ]
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.status == Exam.Status.PUBLISHED:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    @admin.action(description="Publish selected exams")
+    def publish_selected(self, request, queryset):
+        for exam in queryset:
+            try:
+                snapshot = publish_exam(exam, actor=request.user)
+            except ValidationError as exc:
+                self.message_user(
+                    request,
+                    f"{exam}: {' '.join(exc.messages)}",
+                    messages.ERROR,
+                )
+            else:
+                self.message_user(
+                    request,
+                    f"{exam} published as v{snapshot.package_version}.",
+                    messages.SUCCESS,
+                )
+
+    @admin.action(description="Unpublish selected exams (audited)")
+    def unpublish_selected(self, request, queryset):
+        for exam in queryset:
+            try:
+                unpublish_exam(
+                    exam,
+                    actor=request.user,
+                    reason="Unpublished from the admin",
+                )
+            except ValidationError as exc:
+                self.message_user(
+                    request, f"{exam}: {' '.join(exc.messages)}", messages.ERROR
+                )
+            else:
+                self.message_user(
+                    request,
+                    f"{exam} unpublished. Its content can be edited again.",
+                    messages.WARNING,
+                )
 
 
 class AnswerInline(admin.TabularInline):
@@ -243,7 +351,7 @@ class ExamSnapshotAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     search_fields = ("exam__title", "exam__course__code")
     raw_id_fields = ("exam",)
     list_select_related = ("exam",)
-    readonly_fields = ("exam", "package_version", "snapshot", "created_at")
+    readonly_fields = ("exam", "package_version", "snapshot", "package", "created_at")
 
     def has_add_permission(self, request):
         return False

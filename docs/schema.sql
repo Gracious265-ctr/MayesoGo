@@ -121,6 +121,7 @@ CREATE TABLE exams_exam (
   grace_minutes INTEGER NOT NULL DEFAULT 10,
   results_release_at TIMESTAMPTZ,
   randomize BOOLEAN NOT NULL DEFAULT TRUE,
+  instructions TEXT NOT NULL DEFAULT '',
   status VARCHAR(10) NOT NULL DEFAULT 'DRAFT'
     CHECK (status IN ('DRAFT', 'PUBLISHED', 'CLOSED'))
 );
@@ -140,6 +141,7 @@ CREATE TABLE exams_examsnapshot (
   exam_id BIGINT NOT NULL REFERENCES exams_exam(id) ON DELETE CASCADE,
   package_version INTEGER NOT NULL,
   snapshot JSONB NOT NULL,
+  package BYTEA NOT NULL,  -- encrypted bytes served to the app
   created_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT uniq_snapshot_version UNIQUE (exam_id, package_version)
 );
