@@ -11,10 +11,12 @@ import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.LocationMode
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
+import com.mayesogo.app.data.local.entity.SyncStatus
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.ExamTimer
 import com.mayesogo.app.data.sessions.LocationMonitor
 import com.mayesogo.app.data.sessions.MonitoredLocationEvent
+import com.mayesogo.app.data.sessions.SessionSyncScheduler
 import com.mayesogo.app.data.sessions.TimerWarning
 import com.mayesogo.app.platform.device.SessionClock
 import com.mayesogo.app.platform.location.GeofenceChecker
@@ -57,6 +59,8 @@ data class ExamSessionUiState(
     val autoSubmitted: Boolean = false,
     /** True when the session was already submitted before the screen opened. */
     val submitted: Boolean = false,
+    /** True while the manual submit write is in flight. */
+    val submitting: Boolean = false,
 ) {
     val currentQuestion: ExamQuestionUi?
         get() = questions.getOrNull(currentIndex)
@@ -82,6 +86,7 @@ class ExamSessionViewModel @Inject constructor(
     private val timerTicker: TimerTicker,
     private val locationSource: LocationSource,
     private val geofenceChecker: GeofenceChecker,
+    private val syncScheduler: SessionSyncScheduler,
 ) : ViewModel() {
     private val sessionId: String =
         savedStateHandle.get<String>("sessionId").orEmpty()
@@ -154,6 +159,44 @@ class ExamSessionViewModel @Inject constructor(
 
         updateQuestion(questionId) { it.copy(text = text) }
         enqueueAnswer(questionId, item.selectedOptionIds, text)
+    }
+
+    /** Persist the final answer state and leave the attempt pending upload. */
+    fun submit() {
+        val state = _uiState.value
+        if (state.submitting || state.submitted || state.autoSubmitted) return
+        _uiState.update { it.copy(submitting = true, saveError = null) }
+        viewModelScope.launch {
+            try {
+                val submittedAt = timeProvider.nowMillis()
+                repository.submit(sessionId, submittedAt)
+                loadedSession = loadedSession?.copy(
+                    status = SessionStatus.SUBMITTED,
+                    submittedAt = submittedAt,
+                    syncStatus = SyncStatus.PENDING,
+                )
+                _uiState.update {
+                    it.copy(
+                        submitting = false,
+                        submitted = true,
+                        autoSubmitted = false,
+                    )
+                }
+                timerJob?.cancel()
+                stopMonitoring()
+                syncScheduler.scheduleUpload(sessionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        submitting = false,
+                        saveError = "Your exam could not be submitted. " +
+                            "Keep the app open and try again.",
+                    )
+                }
+            }
+        }
     }
 
     fun toggleFlag(questionId: Long) {

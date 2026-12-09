@@ -3,6 +3,7 @@ package com.mayesogo.app.data.sessions
 import com.mayesogo.app.data.exams.ExamOrdering
 import com.mayesogo.app.data.exams.PackageQuestion
 import com.mayesogo.app.data.exams.StoredExamQuestions
+import com.mayesogo.app.data.local.SelectionCodec
 import com.mayesogo.app.data.local.dao.ExamDao
 import com.mayesogo.app.data.local.dao.QuestionDao
 import com.mayesogo.app.data.local.dao.SessionDao
@@ -14,6 +15,8 @@ import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.local.entity.SyncStatus
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** Everything the exam screen needs, already in the attempt's display order. */
 data class ExamSessionSnapshot(
@@ -21,6 +24,15 @@ data class ExamSessionSnapshot(
     val exam: ExamEntity,
     val questions: List<PackageQuestion>,
     val answers: List<AnswerEntity>,
+)
+
+/** What the receipt screen shows once an attempt is submitted. */
+data class ExamReceipt(
+    val examTitle: String,
+    val submittedAt: Long,
+    val answeredCount: Int,
+    val syncStatus: String,
+    val syncedAt: Long?,
 )
 
 /**
@@ -53,6 +65,12 @@ interface ExamSessionRepository {
 
     /** Append a location-derived audit event with its reading attached. */
     suspend fun logLocationEvent(sessionId: String, event: MonitoredLocationEvent)
+
+    /** Mark a live attempt as submitted by the student. */
+    suspend fun submit(sessionId: String, submittedAt: Long)
+
+    /** Observe the receipt fields; updates when the upload status changes. */
+    fun observeReceipt(sessionId: String): Flow<ExamReceipt?>
 }
 
 class DefaultExamSessionRepository @Inject constructor(
@@ -159,4 +177,39 @@ class DefaultExamSessionRepository @Inject constructor(
             )
         )
     }
+
+    override suspend fun submit(sessionId: String, submittedAt: Long) {
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.SUBMITTED,
+            submittedAt = submittedAt,
+            syncStatus = SyncStatus.PENDING,
+        )
+    }
+
+    override fun observeReceipt(sessionId: String): Flow<ExamReceipt?> =
+        sessionDao.observeById(sessionId).map { session ->
+            if (session == null) {
+                null
+            } else {
+                val exam = examDao.getById(session.examId)
+                if (exam == null) {
+                    null
+                } else {
+                    ExamReceipt(
+                        examTitle = exam.title,
+                        submittedAt = session.submittedAt ?: session.deadlineAt,
+                        answeredCount = sessionDao.getAnswers(sessionId).count {
+                            isAnswered(it)
+                        },
+                        syncStatus = session.syncStatus,
+                        syncedAt = session.syncedAt,
+                    )
+                }
+            }
+        }
+
+    private fun isAnswered(answer: AnswerEntity): Boolean =
+        SelectionCodec.decode(answer.selection).isNotEmpty() ||
+            answer.text.isNotBlank()
 }

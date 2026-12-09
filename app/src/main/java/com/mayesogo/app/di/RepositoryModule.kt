@@ -11,9 +11,11 @@ import com.mayesogo.app.data.exams.RoomPackageMetadataStore
 import com.mayesogo.app.data.sessions.CryptoExamPackageOpener
 import com.mayesogo.app.data.sessions.DefaultExamSessionRepository
 import com.mayesogo.app.data.sessions.DefaultStartExamRepository
+import com.mayesogo.app.data.sessions.DeferredSessionSyncScheduler
 import com.mayesogo.app.data.sessions.ExamPackageOpener
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.RoomStartExamStore
+import com.mayesogo.app.data.sessions.SessionSyncScheduler
 import com.mayesogo.app.data.sessions.StartExamRepository
 import com.mayesogo.app.data.sessions.StartExamStore
 import com.mayesogo.app.platform.device.AndroidSessionClock
@@ -78,6 +80,11 @@ abstract class RepositoryModule {
     abstract fun bindExamSessionRepository(
         impl: DefaultExamSessionRepository,
     ): ExamSessionRepository
+
+    @Binds
+    abstract fun bindSessionSyncScheduler(
+        impl: DeferredSessionSyncScheduler,
+    ): SessionSyncScheduler
 
     @Binds
     abstract fun bindExamPackageOpener(

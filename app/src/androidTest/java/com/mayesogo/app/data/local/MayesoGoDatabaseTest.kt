@@ -13,6 +13,8 @@ import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.local.entity.SyncStatus
+import com.mayesogo.app.data.sessions.DefaultExamSessionRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -135,6 +137,48 @@ class MayesoGoDatabaseTest {
             listOf(1L, 2L),
             sessionDao.getEvents(sessionId).map { it.seq },
         )
+    }
+
+    @Test
+    fun aReceiptCountsAnsweredRowsAndTracksSyncStatus() = runBlocking {
+        sessionDao.saveAnswer(
+            sessionId = sessionId,
+            questionId = 7,
+            selection = "[21]",
+            text = "",
+            answeredAt = 1_100,
+        )
+        sessionDao.saveAnswer(
+            sessionId = sessionId,
+            questionId = 8,
+            selection = "[]",
+            text = "Essay text",
+            answeredAt = 1_200,
+        )
+        sessionDao.setQuestionFlag(sessionId, 9, true)
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.SUBMITTED,
+            submittedAt = 4_500,
+            syncStatus = SyncStatus.PENDING,
+        )
+
+        val repository =
+            DefaultExamSessionRepository(sessionDao, examDao, questionDao)
+        val pending = repository.observeReceipt(sessionId).first()!!
+        assertEquals("Mid-term", pending.examTitle)
+        assertEquals(4_500L, pending.submittedAt)
+        assertEquals(2, pending.answeredCount)
+        assertEquals(SyncStatus.PENDING, pending.syncStatus)
+
+        sessionDao.updateSyncState(
+            sessionId = sessionId,
+            status = SyncStatus.SYNCED,
+            syncedAt = 5_000,
+        )
+        val synced = repository.observeReceipt(sessionId).first()!!
+        assertEquals(SyncStatus.SYNCED, synced.syncStatus)
+        assertEquals(5_000L, synced.syncedAt)
     }
 
     @Test

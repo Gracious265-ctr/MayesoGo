@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,6 +77,7 @@ import java.util.Locale
 fun ExamSessionScreen(
     sessionId: String,
     onLeave: () -> Unit,
+    onSubmitted: (String) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ExamSessionViewModel = hiltViewModel(),
 ) {
@@ -84,6 +86,13 @@ fun ExamSessionScreen(
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     var showLeaveDialog by rememberSaveable { mutableStateOf(false) }
+    var showSubmitDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.submitted, state.loading) {
+        if (!state.loading && state.submitted) {
+            onSubmitted(sessionId)
+        }
+    }
 
     DisposableEffect(activity) {
         val window = activity?.window
@@ -150,26 +159,34 @@ fun ExamSessionScreen(
         )
     }
 
-    if (state.submitted) {
+    if (showSubmitDialog) {
+        val unanswered = (state.questions.size - state.answeredCount)
+            .coerceAtLeast(0)
         AlertDialog(
-            onDismissRequest = onLeave,
-            title = {
-                Text(if (state.autoSubmitted) "Time is up" else "Exam submitted")
-            },
+            onDismissRequest = { showSubmitDialog = false },
+            title = { Text("Submit exam?") },
             text = {
                 Text(
-                    if (state.autoSubmitted) {
-                        "Your time has ended. Your answers are saved on this " +
-                            "phone and will be uploaded when a connection " +
-                            "returns."
-                    } else {
-                        "This exam has already been submitted."
-                    }
+                    "Answered: ${state.answeredCount}\n" +
+                        "Unanswered: $unanswered\n" +
+                        "Flagged for review: ${state.flaggedCount}\n\n" +
+                        "You cannot change your answers after submitting."
                 )
             },
             confirmButton = {
-                TextButton(onClick = onLeave) {
-                    Text("Back to exams")
+                TextButton(
+                    onClick = {
+                        showSubmitDialog = false
+                        viewModel.submit()
+                    },
+                    enabled = !state.submitting,
+                ) {
+                    Text(if (state.submitting) "Submitting…" else "Submit")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSubmitDialog = false }) {
+                    Text("Keep working")
                 }
             },
         )
@@ -191,6 +208,7 @@ fun ExamSessionScreen(
             onGoTo = viewModel::goTo,
             onPrevious = viewModel::previous,
             onNext = viewModel::next,
+            onSubmit = { showSubmitDialog = true },
             modifier = modifier,
         )
     }
@@ -211,6 +229,7 @@ private fun ExamContent(
     onGoTo: (Int) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val current = state.currentQuestion ?: return
@@ -398,6 +417,12 @@ private fun ExamContent(
                     enabled = state.currentIndex < state.questions.lastIndex,
                 ) {
                     Text("Next")
+                }
+                Button(
+                    onClick = onSubmit,
+                    enabled = !state.submitting,
+                ) {
+                    Text("Submit")
                 }
             }
         }

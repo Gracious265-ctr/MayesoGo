@@ -17,6 +17,7 @@ import com.mayesogo.app.ui.screens.ExamDetailScreen
 import com.mayesogo.app.ui.screens.ExamListScreen
 import com.mayesogo.app.ui.screens.ExamSessionScreen
 import com.mayesogo.app.ui.screens.LoginScreen
+import com.mayesogo.app.ui.screens.ReceiptScreen
 import com.mayesogo.app.ui.session.SessionViewModel
 import com.mayesogo.app.ui.start.StartExamScreen
 
@@ -110,6 +111,26 @@ fun MayesoGoNavHost(
             ExamSessionScreen(
                 sessionId = sessionId,
                 onLeave = {
+                    navController.popBackStack(Routes.EXAMS, inclusive = false)
+                },
+                onSubmitted = { submittedSessionId ->
+                    navController.navigate(Routes.receipt(submittedSessionId)) {
+                        popUpTo(Routes.SESSION) { inclusive = true }
+                    }
+                },
+            )
+        }
+        composable(
+            route = Routes.RECEIPT,
+            arguments = listOf(
+                navArgument("sessionId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val sessionId =
+                backStackEntry.arguments?.getString("sessionId").orEmpty()
+            ReceiptScreen(
+                sessionId = sessionId,
+                onDone = {
                     navController.popBackStack(Routes.EXAMS, inclusive = false)
                 },
             )

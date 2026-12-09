@@ -355,3 +355,32 @@ from the venue, and the screen lifecycle means a configuration change restarts
 the update request. Both are acceptable because monitoring is evidence, not
 enforcement. The server can still decide how to treat repeated `LEFT_AREA`
 events when results are reviewed.
+
+## Android submit flow and receipt (phase 6.4)
+
+**Decision:** submitting writes one durable state change and then shows a
+receipt read from Room, so the confirmation survives process death.
+
+- The exam screen's Submit button opens a summary dialog with answered,
+  unanswered and flagged counts. Confirming calls `SessionDao.markSubmitted`
+  with `SUBMITTED` and `PENDING`, stamps `submittedAt`, cancels the countdown
+  and stops location monitoring.
+- The screen navigates to `session/{id}/receipt`, replacing the exam entry on
+  the back stack. The receipt shows the exam title, submission time, number of
+  answered questions and the sync state. It observes the session row, so
+  "Saved on this phone" becomes "Uploaded" when the sync worker updates it.
+- Answered questions are counted from `selection`/`text`, so a question that
+  was only flagged does not count as answered.
+- Auto-submit follows the same receipt path. Reaching a submitted session
+  again (for example a process restart) redirects to its receipt, and the start
+  flow refuses to open a new attempt once a submitted session exists.
+- `SessionSyncScheduler` is the upload boundary. Phase 6.4 binds a deferred
+  implementation that leaves the session `PENDING`; phase 7.1 replaces that
+  binding with WorkManager and the real `SyncWorker`.
+
+**Trade-off:** the last answer keystrokes are queued independently of the
+submit write, so a submit can complete while one final answer write is still in
+flight. Both rows are written locally before upload is attempted in phase 7.1,
+and the upload reads the final state, so no answer is lost. The deferred
+scheduler means a submitted attempt is not uploaded yet; that is deliberate
+until phase 7.1 exists.

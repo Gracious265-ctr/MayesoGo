@@ -10,9 +10,11 @@ import com.mayesogo.app.data.local.entity.EventType
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.LocationMode
 import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.sessions.ExamReceipt
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.ExamSessionSnapshot
 import com.mayesogo.app.data.sessions.MonitoredLocationEvent
+import com.mayesogo.app.data.sessions.SessionSyncScheduler
 import com.mayesogo.app.data.sessions.TimerWarning
 import com.mayesogo.app.platform.device.SessionClock
 import com.mayesogo.app.platform.location.GeofenceChecker
@@ -26,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -180,6 +183,38 @@ class ExamSessionViewModelTest {
     }
 
     @Test
+    fun submittingMarksTheSessionPendingAndSchedulesTheUpload() = runTest {
+        val repository = repository()
+        val scheduler = FakeSyncScheduler()
+        val viewModel = viewModel(repository, syncScheduler = scheduler)
+        advanceUntilIdle()
+
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertEquals(1, repository.submitCalls)
+        assertEquals(NOW, repository.submittedAtMillis)
+        assertEquals(listOf("session-1"), scheduler.scheduled)
+        assertTrue(viewModel.uiState.value.submitted)
+        assertFalse(viewModel.uiState.value.submitting)
+    }
+
+    @Test
+    fun aFailedSubmitShowsAnErrorAndLeavesTheExamEditable() = runTest {
+        val repository = repository()
+        repository.failSubmit = true
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.submit()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.submitted)
+        assertFalse(viewModel.uiState.value.submitting)
+        assertTrue(viewModel.uiState.value.saveError != null)
+    }
+
+    @Test
     fun aRebootFallsBackToTheWallClockAndLogsOneAnomaly() = runTest {
         val repository = repository()
         val clock = FakeSessionClock(elapsedRealtime = 1L, bootCount = 2)
@@ -318,6 +353,7 @@ class ExamSessionViewModelTest {
         repository: FakeExamSessionRepository,
         clock: FakeSessionClock = FakeSessionClock(),
         locationSource: FakeLocationSource = FakeLocationSource(),
+        syncScheduler: FakeSyncScheduler = FakeSyncScheduler(),
     ) = ExamSessionViewModel(
         savedStateHandle = SavedStateHandle(
             mapOf("sessionId" to "session-1"),
@@ -328,6 +364,7 @@ class ExamSessionViewModelTest {
         timerTicker = TimerTicker { emptyFlow() },
         locationSource = locationSource,
         geofenceChecker = GeofenceChecker(),
+        syncScheduler = syncScheduler,
     )
 
     private fun repository(
@@ -414,6 +451,9 @@ class ExamSessionViewModelTest {
         var autoSubmitCalls = 0
         var autoSubmittedAt: Long? = null
         var clockAnomalyCalls = 0
+        var submitCalls = 0
+        var submittedAtMillis: Long? = null
+        var failSubmit = false
         private var currentQuestionId: Long? = session.currentQuestionId
 
         override suspend fun load(sessionId: String): ExamSessionSnapshot =
@@ -489,6 +529,23 @@ class ExamSessionViewModelTest {
             event: MonitoredLocationEvent,
         ) {
             locationEvents += event
+        }
+
+        override suspend fun submit(sessionId: String, submittedAt: Long) {
+            if (failSubmit) error("submit failed")
+            submitCalls += 1
+            submittedAtMillis = submittedAt
+        }
+
+        override fun observeReceipt(sessionId: String): Flow<ExamReceipt?> =
+            flowOf(null)
+    }
+
+    private class FakeSyncScheduler : SessionSyncScheduler {
+        val scheduled = mutableListOf<String>()
+
+        override fun scheduleUpload(sessionId: String) {
+            scheduled += sessionId
         }
     }
 
