@@ -291,3 +291,36 @@ worse; refusing to persist questions would make process death unrecoverable
 without another invigilator scan. Answers remain the only student-produced data
 and are already stored locally by design. A session created before this phase
 has no cached questions and asks the invigilator for help instead of guessing.
+
+## Android timer and exam lifecycle (phase 6.2)
+
+**Decision:** the countdown is derived from the session every time, never from
+a decrementing local variable, so rotation and process death cannot reset it.
+
+- `ExamTimer` computes the duration as `deadlineAt - startedAt`. When the
+  current boot count equals the stored `bootCount`, it subtracts the
+  elapsed-realtime delta from `elapsedRealtimeAnchor`. `SystemClock` cannot be
+  changed by the student, so changing the wall clock does not buy time.
+- After a reboot the elapsed anchor belongs to a previous boot. The code falls
+  back to `deadlineAt - nowWall`, sets the session's `timeAnomaly` flag and
+  appends one `CLOCK_ANOMALY` event. The anomaly is logged once per screen
+  lifetime even though the fallback is used on every tick.
+- A one-second `TimerTicker` is injected, so tests drive `onTimerTick()` with a
+  fake `SessionClock` instead of waiting in real time. The screen warns at
+  ten minutes and again at one minute, and calls
+  `SessionDao.markSubmitted(AUTO_SUBMITTED, PENDING)` at zero. Upload stays in
+  phase 7.1; the receipt and sync badges come later.
+- `FLAG_SECURE` and `FLAG_KEEP_SCREEN_ON` are added when the exam screen is
+  composed and cleared when it leaves, so other screens are not affected.
+  Back is intercepted with a leave-confirmation dialog while the exam is live;
+  after submission it goes straight back to the exam list.
+- `ON_START`/`ON_STOP` from the screen's lifecycle owner append
+  `APP_FOREGROUND`/`APP_BACKGROUND` events. Consecutive duplicates are skipped.
+  Answers and flags continue to be written independently of the countdown.
+
+**Trade-off:** using the screen lifecycle means a configuration change can
+produce a background/foreground pair. That is acceptable audit noise and far
+safer than missing a real backgrounding. Auto-submit marks the session pending
+but does not itself upload it; until the sync worker exists, the session waits
+on the phone. If the local auto-submit write fails, the screen keeps retrying on
+the next tick and tells the student to ask the invigilator.

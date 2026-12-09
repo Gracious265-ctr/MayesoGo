@@ -6,15 +6,20 @@ import com.mayesogo.app.data.exams.PackageQuestion
 import com.mayesogo.app.data.exams.PackageQuestionType
 import com.mayesogo.app.data.local.SelectionCodec
 import com.mayesogo.app.data.local.entity.AnswerEntity
+import com.mayesogo.app.data.local.entity.EventType
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.LocationMode
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.ExamSessionSnapshot
+import com.mayesogo.app.data.sessions.TimerWarning
+import com.mayesogo.app.platform.device.SessionClock
 import com.mayesogo.app.platform.time.TimeProvider
+import com.mayesogo.app.platform.time.TimerTicker
 import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -132,14 +137,86 @@ class ExamSessionViewModelTest {
         assertEquals(listOf(302L), SelectionCodec.decode(answer.selection))
     }
 
-    private fun viewModel(repository: FakeExamSessionRepository) =
-        ExamSessionViewModel(
-            savedStateHandle = SavedStateHandle(
-                mapOf("sessionId" to "session-1"),
-            ),
-            repository = repository,
-            timeProvider = TimeProvider { NOW },
+    @Test
+    fun theCountdownUsesTheMonotonicAnchorAndWarnsInTheFinalMinute() = runTest {
+        val repository = repository()
+        val clock = FakeSessionClock(
+            elapsedRealtime = 1L + (3_600_000L - 30_000L),
+            bootCount = 1,
         )
+        val viewModel = viewModel(repository, clock)
+        advanceUntilIdle()
+
+        viewModel.onTimerTick()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(30_000L, state.remainingMillis)
+        assertEquals(TimerWarning.ONE_MINUTE, state.timerWarning)
+    }
+
+    @Test
+    fun theTimerAutoSubmitsWhenItReachesZero() = runTest {
+        val repository = repository()
+        val clock = FakeSessionClock(elapsedRealtime = 1L, bootCount = 1)
+        val viewModel = viewModel(repository, clock)
+        advanceUntilIdle()
+        assertEquals(0, repository.autoSubmitCalls)
+
+        clock.elapsedRealtime = 1L + 3_600_001L
+        viewModel.onTimerTick()
+        advanceUntilIdle()
+
+        assertEquals(1, repository.autoSubmitCalls)
+        assertTrue(viewModel.uiState.value.autoSubmitted)
+        assertTrue(viewModel.uiState.value.submitted)
+        assertEquals(0L, viewModel.uiState.value.remainingMillis)
+    }
+
+    @Test
+    fun aRebootFallsBackToTheWallClockAndLogsOneAnomaly() = runTest {
+        val repository = repository()
+        val clock = FakeSessionClock(elapsedRealtime = 1L, bootCount = 2)
+        val viewModel = viewModel(repository, clock)
+        advanceUntilIdle()
+
+        assertEquals(1, repository.clockAnomalyCalls)
+        assertEquals(3_600_000L, viewModel.uiState.value.remainingMillis)
+
+        viewModel.onTimerTick()
+        advanceUntilIdle()
+        assertEquals(1, repository.clockAnomalyCalls)
+    }
+
+    @Test
+    fun lifecycleEventsAreRecordedOncePerTransition() = runTest {
+        val repository = repository()
+        val viewModel = viewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onAppBackground()
+        viewModel.onAppBackground()
+        viewModel.onAppForeground()
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(EventType.APP_BACKGROUND, EventType.APP_FOREGROUND),
+            repository.events,
+        )
+    }
+
+    private fun viewModel(
+        repository: FakeExamSessionRepository,
+        clock: FakeSessionClock = FakeSessionClock(),
+    ) = ExamSessionViewModel(
+        savedStateHandle = SavedStateHandle(
+            mapOf("sessionId" to "session-1"),
+        ),
+        repository = repository,
+        timeProvider = TimeProvider { NOW },
+        sessionClock = clock,
+        timerTicker = TimerTicker { emptyFlow() },
+    )
 
     private fun repository(): FakeExamSessionRepository =
         FakeExamSessionRepository(
@@ -215,6 +292,10 @@ class ExamSessionViewModelTest {
         private val questions: List<PackageQuestion>,
     ) : ExamSessionRepository {
         val answers = mutableMapOf<Long, AnswerEntity>()
+        val events = mutableListOf<String>()
+        var autoSubmitCalls = 0
+        var autoSubmittedAt: Long? = null
+        var clockAnomalyCalls = 0
         private var currentQuestionId: Long? = session.currentQuestionId
 
         override suspend fun load(sessionId: String): ExamSessionSnapshot =
@@ -267,6 +348,32 @@ class ExamSessionViewModelTest {
         ) {
             currentQuestionId = questionId
         }
+
+        override suspend fun autoSubmit(sessionId: String, submittedAt: Long) {
+            autoSubmitCalls += 1
+            autoSubmittedAt = submittedAt
+        }
+
+        override suspend fun markClockAnomaly(sessionId: String, at: Long) {
+            clockAnomalyCalls += 1
+        }
+
+        override suspend fun logEvent(
+            sessionId: String,
+            type: String,
+            at: Long,
+        ) {
+            events += type
+        }
+    }
+
+    private class FakeSessionClock(
+        var elapsedRealtime: Long = 1L,
+        var bootCount: Int = 1,
+    ) : SessionClock {
+        override fun elapsedRealtimeMillis(): Long = elapsedRealtime
+
+        override fun bootCount(): Int = bootCount
     }
 
     private companion object {

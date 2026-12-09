@@ -6,11 +6,19 @@ import androidx.lifecycle.viewModelScope
 import com.mayesogo.app.data.exams.PackageQuestion
 import com.mayesogo.app.data.exams.PackageQuestionType
 import com.mayesogo.app.data.local.SelectionCodec
+import com.mayesogo.app.data.local.entity.EventType
+import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.sessions.ExamSessionRepository
+import com.mayesogo.app.data.sessions.ExamTimer
+import com.mayesogo.app.data.sessions.TimerWarning
+import com.mayesogo.app.platform.device.SessionClock
 import com.mayesogo.app.platform.time.TimeProvider
+import com.mayesogo.app.platform.time.TimerTicker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +45,12 @@ data class ExamSessionUiState(
     val questions: List<ExamQuestionUi> = emptyList(),
     val currentIndex: Int = 0,
     val saveError: String? = null,
+    val remainingMillis: Long = 0,
+    val timerWarning: TimerWarning? = null,
+    /** True once this attempt reached zero and was closed locally. */
+    val autoSubmitted: Boolean = false,
+    /** True when the session was already submitted before the screen opened. */
+    val submitted: Boolean = false,
 ) {
     val currentQuestion: ExamQuestionUi?
         get() = questions.getOrNull(currentIndex)
@@ -58,6 +72,8 @@ class ExamSessionViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: ExamSessionRepository,
     private val timeProvider: TimeProvider,
+    private val sessionClock: SessionClock,
+    private val timerTicker: TimerTicker,
 ) : ViewModel() {
     private val sessionId: String =
         savedStateHandle.get<String>("sessionId").orEmpty()
@@ -66,6 +82,11 @@ class ExamSessionViewModel @Inject constructor(
     val uiState: StateFlow<ExamSessionUiState> = _uiState.asStateFlow()
 
     private val writes = Channel<PendingWrite>(Channel.UNLIMITED)
+    private var loadedSession: SessionEntity? = null
+    private var timerJob: Job? = null
+    private var anomalyLogged = false
+    private var autoSubmitInFlight = false
+    private var lastLifecycleEvent: String? = null
 
     init {
         viewModelScope.launch {
@@ -73,15 +94,20 @@ class ExamSessionViewModel @Inject constructor(
                 persist(write)
             }
         }
+        startTimer()
         load()
     }
 
     fun retry() {
         _uiState.value = ExamSessionUiState()
+        anomalyLogged = false
+        lastLifecycleEvent = null
+        startTimer()
         load()
     }
 
     fun selectOption(questionId: Long, optionId: Long) {
+        if (!isEditable()) return
         val item = _uiState.value.questions
             .firstOrNull { it.question.id == questionId } ?: return
         val selection = when (item.question.type) {
@@ -102,6 +128,7 @@ class ExamSessionViewModel @Inject constructor(
     }
 
     fun updateText(questionId: Long, text: String) {
+        if (!isEditable()) return
         val item = _uiState.value.questions
             .firstOrNull { it.question.id == questionId } ?: return
         if (item.question.type != PackageQuestionType.SHORT &&
@@ -115,6 +142,7 @@ class ExamSessionViewModel @Inject constructor(
     }
 
     fun toggleFlag(questionId: Long) {
+        if (!isEditable()) return
         val item = _uiState.value.questions
             .firstOrNull { it.question.id == questionId } ?: return
         val flagged = !item.flagged
@@ -123,6 +151,7 @@ class ExamSessionViewModel @Inject constructor(
     }
 
     fun goTo(index: Int) {
+        if (!isEditable()) return
         val state = _uiState.value
         if (index !in state.questions.indices) return
         if (index == state.currentIndex) return
@@ -186,6 +215,12 @@ class ExamSessionViewModel @Inject constructor(
                 return@launch
             }
 
+            loadedSession = snapshot.session
+            val remaining = timerFor(snapshot.session)
+            if (remaining.usedWallClock) {
+                recordClockAnomaly(timeProvider.nowMillis())
+            }
+
             val savedAnswers = snapshot.answers.associateBy { it.questionId }
             val questions = snapshot.questions.map { question ->
                 val answer = savedAnswers[question.id]
@@ -207,6 +242,7 @@ class ExamSessionViewModel @Inject constructor(
                 firstUnanswered >= 0 -> firstUnanswered
                 else -> 0
             }
+            val finished = snapshot.session.status != SessionStatus.IN_PROGRESS
 
             _uiState.value = ExamSessionUiState(
                 loading = false,
@@ -214,8 +250,148 @@ class ExamSessionViewModel @Inject constructor(
                 instructions = snapshot.exam.instructions,
                 questions = questions,
                 currentIndex = currentIndex,
+                remainingMillis = remaining.millis,
+                timerWarning = ExamTimer.warningFor(remaining.millis),
+                autoSubmitted =
+                    snapshot.session.status == SessionStatus.AUTO_SUBMITTED,
+                submitted = finished,
             )
+
+            if (finished) {
+                timerJob?.cancel()
+            } else if (remaining.millis <= 0) {
+                autoSubmit(snapshot.session)
+            }
         }
+    }
+
+    /** Called by the ticker and directly by tests with a controlled clock. */
+    internal fun onTimerTick() {
+        val session = loadedSession ?: return
+        val state = _uiState.value
+        if (state.submitted || state.autoSubmitted) return
+
+        val remaining = timerFor(session)
+        if (remaining.usedWallClock) {
+            viewModelScope.launch {
+                recordClockAnomaly(timeProvider.nowMillis())
+            }
+        }
+
+        if (remaining.millis <= 0) {
+            _uiState.update {
+                it.copy(remainingMillis = 0, timerWarning = null)
+            }
+            autoSubmit(session)
+        } else {
+            _uiState.update {
+                it.copy(
+                    remainingMillis = remaining.millis,
+                    timerWarning = ExamTimer.warningFor(remaining.millis),
+                )
+            }
+        }
+    }
+
+    fun onAppForeground() {
+        logLifecycle(EventType.APP_FOREGROUND)
+    }
+
+    fun onAppBackground() {
+        logLifecycle(EventType.APP_BACKGROUND)
+    }
+
+    private fun startTimer() {
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            timerTicker.ticks().collect {
+                onTimerTick()
+            }
+        }
+    }
+
+    private fun timerFor(session: SessionEntity) = ExamTimer.remaining(
+        session = session,
+        nowWallMillis = timeProvider.nowMillis(),
+        nowElapsedMillis = sessionClock.elapsedRealtimeMillis(),
+        currentBootCount = sessionClock.bootCount(),
+    )
+
+    private suspend fun recordClockAnomaly(at: Long) {
+        if (anomalyLogged) return
+        anomalyLogged = true
+        try {
+            repository.markClockAnomaly(sessionId, at)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The wall-clock countdown still works; the event is best effort.
+        }
+    }
+
+    private fun autoSubmit(session: SessionEntity) {
+        if (autoSubmitInFlight) return
+        autoSubmitInFlight = true
+        viewModelScope.launch {
+            try {
+                val submittedAt = timeProvider.nowMillis()
+                repository.autoSubmit(sessionId, submittedAt)
+                loadedSession = session.copy(
+                    status = SessionStatus.AUTO_SUBMITTED,
+                    submittedAt = submittedAt,
+                )
+                _uiState.update {
+                    it.copy(
+                        remainingMillis = 0,
+                        timerWarning = null,
+                        autoSubmitted = true,
+                        submitted = true,
+                        saveError = null,
+                    )
+                }
+                timerJob?.cancel()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        saveError = "Time is up, but the exam could not be " +
+                            "closed on this phone. Keep the app open and ask " +
+                            "the invigilator for help.",
+                    )
+                }
+            } finally {
+                autoSubmitInFlight = false
+            }
+        }
+    }
+
+    private fun logLifecycle(type: String) {
+        val session = loadedSession ?: return
+        if (session.status != SessionStatus.IN_PROGRESS ||
+            _uiState.value.submitted
+        ) {
+            return
+        }
+        if (lastLifecycleEvent == type) return
+        lastLifecycleEvent = type
+        viewModelScope.launch {
+            try {
+                repository.logEvent(sessionId, type, timeProvider.nowMillis())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Audit events are best effort while the exam stays usable.
+            }
+        }
+    }
+
+    private fun isEditable(): Boolean {
+        val state = _uiState.value
+        return !state.loading &&
+            !state.submitted &&
+            !state.autoSubmitted &&
+            state.remainingMillis > 0
     }
 
     private fun updateQuestion(

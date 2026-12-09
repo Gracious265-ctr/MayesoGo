@@ -25,8 +25,10 @@ import com.mayesogo.app.platform.device.SessionClock
 import com.mayesogo.app.platform.location.FusedLocationSource
 import com.mayesogo.app.platform.location.LocationSource
 import com.mayesogo.app.platform.time.MinuteTicker
+import com.mayesogo.app.platform.time.SecondTicker
 import com.mayesogo.app.platform.time.SystemTimeProvider
 import com.mayesogo.app.platform.time.TimeProvider
+import com.mayesogo.app.platform.time.TimerTicker
 import com.mayesogo.app.platform.time.UiTicker
 import dagger.Binds
 import dagger.Module
@@ -49,6 +51,9 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindUiTicker(impl: MinuteTicker): UiTicker
+
+    @Binds
+    abstract fun bindTimerTicker(impl: SecondTicker): TimerTicker
 
     @Binds
     abstract fun bindPackageMetadataStore(

@@ -1,5 +1,10 @@
 package com.mayesogo.app.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -30,27 +36,41 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.mayesogo.app.data.exams.PackageQuestion
 import com.mayesogo.app.data.exams.PackageQuestionType
+import com.mayesogo.app.data.sessions.TimerWarning
 import com.mayesogo.app.ui.exam.ExamQuestionUi
 import com.mayesogo.app.ui.exam.ExamSessionUiState
 import com.mayesogo.app.ui.exam.ExamSessionViewModel
+import java.util.Locale
 
 /**
  * The exam screen: one question at a time, with a palette for quick jumps and
  * review flags. Every answer change is written to Room immediately, so leaving
  * the screen or losing the process never loses work.
  *
- * The timer, lifecycle events and submit flow are added in phases 6.2 to 6.4.
+ * The window is marked secure and kept awake for as long as this screen is
+ * composed. The countdown survives rotation and process death because it is
+ * derived from the session's monotonic anchor, not from a local timer value.
  */
 @Composable
 fun ExamSessionScreen(
@@ -60,6 +80,100 @@ fun ExamSessionScreen(
     viewModel: ExamSessionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var showLeaveDialog by rememberSaveable { mutableStateOf(false) }
+
+    DisposableEffect(activity) {
+        val window = activity?.window
+        window?.addFlags(
+            WindowManager.LayoutParams.FLAG_SECURE or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+        onDispose {
+            window?.clearFlags(
+                WindowManager.LayoutParams.FLAG_SECURE or
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForeground()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val mustLeave = state.error != null || state.submitted || state.autoSubmitted
+    BackHandler {
+        if (mustLeave) {
+            onLeave()
+        } else {
+            showLeaveDialog = true
+        }
+    }
+
+    if (showLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showLeaveDialog = false },
+            title = { Text("Leave the exam?") },
+            text = {
+                Text(
+                    "Your answers are already saved on this phone. You can " +
+                        "come back to this session from the exam list."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLeaveDialog = false
+                        onLeave()
+                    },
+                ) {
+                    Text("Leave")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveDialog = false }) {
+                    Text("Stay")
+                }
+            },
+        )
+    }
+
+    if (state.submitted) {
+        AlertDialog(
+            onDismissRequest = onLeave,
+            title = {
+                Text(if (state.autoSubmitted) "Time is up" else "Exam submitted")
+            },
+            text = {
+                Text(
+                    if (state.autoSubmitted) {
+                        "Your time has ended. Your answers are saved on this " +
+                            "phone and will be uploaded when a connection " +
+                            "returns."
+                    } else {
+                        "This exam has already been submitted."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onLeave) {
+                    Text("Back to exams")
+                }
+            },
+        )
+    }
 
     when {
         state.loading -> Loading(modifier)
@@ -80,6 +194,12 @@ fun ExamSessionScreen(
             modifier = modifier,
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -108,34 +228,64 @@ private fun ExamContent(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(
-                    text = state.examTitle.ifBlank { "Exam" },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "Question ${state.currentIndex + 1} of " +
-                        "${state.questions.size}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "${state.answeredCount} answered" +
-                        if (state.flaggedCount > 0) {
-                            "  ·  ${state.flaggedCount} flagged"
-                        } else {
-                            ""
-                        },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.examTitle.ifBlank { "Exam" },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Question ${state.currentIndex + 1} of " +
+                                "${state.questions.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${state.answeredCount} answered" +
+                                if (state.flaggedCount > 0) {
+                                    "  ·  ${state.flaggedCount} flagged"
+                                } else {
+                                    ""
+                                },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "Time left",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = formatRemaining(state.remainingMillis),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when (state.timerWarning) {
+                                TimerWarning.ONE_MINUTE ->
+                                    MaterialTheme.colorScheme.error
+
+                                TimerWarning.TEN_MINUTES ->
+                                    MaterialTheme.colorScheme.tertiary
+
+                                null -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+
+        state.timerWarning?.let { warning ->
+            TimerWarningBanner(warning)
         }
 
         QuestionPalette(
@@ -383,6 +533,46 @@ private fun OptionList(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun TimerWarningBanner(warning: TimerWarning) {
+    val isFinalMinute = warning == TimerWarning.ONE_MINUTE
+    Surface(
+        color = if (isFinalMinute) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.tertiaryContainer
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = if (isFinalMinute) {
+                "1 minute remaining. Finish your answer."
+            } else {
+                "10 minutes remaining. Check the questions you have flagged."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (isFinalMinute) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onTertiaryContainer
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+private fun formatRemaining(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0) + 999) / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
     }
 }
 

@@ -31,3 +31,21 @@ class MinuteTicker @Inject constructor() : UiTicker {
         const val INTERVAL_MILLIS = 60_000L
     }
 }
+
+/** A second-resolution ticker for the exam countdown. */
+fun interface TimerTicker {
+    fun ticks(): Flow<Unit>
+}
+
+class SecondTicker @Inject constructor() : TimerTicker {
+    override fun ticks(): Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            delay(INTERVAL_MILLIS)
+        }
+    }
+
+    private companion object {
+        const val INTERVAL_MILLIS = 1_000L
+    }
+}

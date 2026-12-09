@@ -220,6 +220,22 @@ class MayesoGoDatabaseTest {
     }
 
     @Test
+    fun anAutoSubmittedSessionIsPendingAndCanBeMarkedAsATimeAnomaly() = runBlocking {
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.AUTO_SUBMITTED,
+            submittedAt = 4_500,
+            syncStatus = SyncStatus.PENDING,
+        )
+        sessionDao.markTimeAnomaly(sessionId)
+
+        val session = sessionDao.getById(sessionId)!!
+        assertEquals(SessionStatus.AUTO_SUBMITTED, session.status)
+        assertTrue(session.timeAnomaly)
+        assertEquals(1, sessionDao.pendingUploads().size)
+    }
+
+    @Test
     fun flaggingKeepsTheAnswerAndItsRevision() = runBlocking {
         sessionDao.saveAnswer(
             sessionId = sessionId,

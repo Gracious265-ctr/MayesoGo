@@ -64,6 +64,9 @@ abstract class SessionDao {
         syncedAt: Long? = null,
     )
 
+    @Query("UPDATE sessions SET timeAnomaly = 1 WHERE id = :sessionId")
+    abstract suspend fun markTimeAnomaly(sessionId: String)
+
     @Query("SELECT * FROM answers WHERE sessionId = :sessionId ORDER BY questionId ASC")
     abstract suspend fun getAnswers(sessionId: String): List<AnswerEntity>
 

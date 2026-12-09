@@ -7,8 +7,12 @@ import com.mayesogo.app.data.local.dao.ExamDao
 import com.mayesogo.app.data.local.dao.QuestionDao
 import com.mayesogo.app.data.local.dao.SessionDao
 import com.mayesogo.app.data.local.entity.AnswerEntity
+import com.mayesogo.app.data.local.entity.EventType
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.local.entity.SessionEventEntity
+import com.mayesogo.app.data.local.entity.SessionStatus
+import com.mayesogo.app.data.local.entity.SyncStatus
 import javax.inject.Inject
 
 /** Everything the exam screen needs, already in the attempt's display order. */
@@ -37,6 +41,15 @@ interface ExamSessionRepository {
     suspend fun setFlag(sessionId: String, questionId: Long, flagged: Boolean)
 
     suspend fun setCurrentQuestion(sessionId: String, questionId: Long)
+
+    /** Mark an attempt whose time reached zero; it becomes pending upload. */
+    suspend fun autoSubmit(sessionId: String, submittedAt: Long)
+
+    /** Record that the monotonic anchor was unusable after a reboot. */
+    suspend fun markClockAnomaly(sessionId: String, at: Long)
+
+    /** Append a lifecycle audit event such as APP_BACKGROUND. */
+    suspend fun logEvent(sessionId: String, type: String, at: Long)
 }
 
 class DefaultExamSessionRepository @Inject constructor(
@@ -91,5 +104,37 @@ class DefaultExamSessionRepository @Inject constructor(
 
     override suspend fun setCurrentQuestion(sessionId: String, questionId: Long) {
         sessionDao.updateCurrentQuestion(sessionId, questionId)
+    }
+
+    override suspend fun autoSubmit(sessionId: String, submittedAt: Long) {
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.AUTO_SUBMITTED,
+            submittedAt = submittedAt,
+            syncStatus = SyncStatus.PENDING,
+        )
+    }
+
+    override suspend fun markClockAnomaly(sessionId: String, at: Long) {
+        sessionDao.markTimeAnomaly(sessionId)
+        sessionDao.appendEvent(
+            SessionEventEntity(
+                sessionId = sessionId,
+                seq = 0,
+                type = EventType.CLOCK_ANOMALY,
+                at = at,
+            )
+        )
+    }
+
+    override suspend fun logEvent(sessionId: String, type: String, at: Long) {
+        sessionDao.appendEvent(
+            SessionEventEntity(
+                sessionId = sessionId,
+                seq = 0,
+                type = type,
+                at = at,
+            )
+        )
     }
 }
