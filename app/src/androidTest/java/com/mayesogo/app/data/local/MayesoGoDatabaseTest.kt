@@ -138,6 +138,31 @@ class MayesoGoDatabaseTest {
     }
 
     @Test
+    fun appendEventKeepsTheLocationPayload() = runBlocking {
+        sessionDao.appendEvent(
+            SessionEventEntity(
+                sessionId = sessionId,
+                seq = 0,
+                type = "LEFT_AREA",
+                at = 1_300,
+                lat = -15.3833,
+                lng = 35.3333,
+                accuracyM = 4.5,
+                isMock = true,
+                insideArea = false,
+            )
+        )
+
+        val event = sessionDao.getEvents(sessionId).single()
+        assertEquals("LEFT_AREA", event.type)
+        assertEquals(-15.3833, event.lat!!, 0.0)
+        assertEquals(35.3333, event.lng!!, 0.0)
+        assertEquals(4.5, event.accuracyM!!, 0.0)
+        assertTrue(event.isMock)
+        assertEquals(false, event.insideArea)
+    }
+
+    @Test
     fun createSessionWithEventsWritesTheSessionAndSequencesItsEvents() = runBlocking {
         val newSession = SessionEntity(
             id = "new-session",

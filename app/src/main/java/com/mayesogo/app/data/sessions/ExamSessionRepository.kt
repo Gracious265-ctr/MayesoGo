@@ -50,6 +50,9 @@ interface ExamSessionRepository {
 
     /** Append a lifecycle audit event such as APP_BACKGROUND. */
     suspend fun logEvent(sessionId: String, type: String, at: Long)
+
+    /** Append a location-derived audit event with its reading attached. */
+    suspend fun logLocationEvent(sessionId: String, event: MonitoredLocationEvent)
 }
 
 class DefaultExamSessionRepository @Inject constructor(
@@ -134,6 +137,25 @@ class DefaultExamSessionRepository @Inject constructor(
                 seq = 0,
                 type = type,
                 at = at,
+            )
+        )
+    }
+
+    override suspend fun logLocationEvent(
+        sessionId: String,
+        event: MonitoredLocationEvent,
+    ) {
+        sessionDao.appendEvent(
+            SessionEventEntity(
+                sessionId = sessionId,
+                seq = 0,
+                type = event.type,
+                at = event.at,
+                lat = event.lat,
+                lng = event.lng,
+                accuracyM = event.accuracyM,
+                isMock = event.isMock,
+                insideArea = event.insideArea,
             )
         )
     }

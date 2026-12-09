@@ -7,12 +7,18 @@ import com.mayesogo.app.data.exams.PackageQuestion
 import com.mayesogo.app.data.exams.PackageQuestionType
 import com.mayesogo.app.data.local.SelectionCodec
 import com.mayesogo.app.data.local.entity.EventType
+import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.data.local.entity.LocationMode
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.ExamTimer
+import com.mayesogo.app.data.sessions.LocationMonitor
+import com.mayesogo.app.data.sessions.MonitoredLocationEvent
 import com.mayesogo.app.data.sessions.TimerWarning
 import com.mayesogo.app.platform.device.SessionClock
+import com.mayesogo.app.platform.location.GeofenceChecker
+import com.mayesogo.app.platform.location.LocationSource
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.TimerTicker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -74,6 +80,8 @@ class ExamSessionViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
     private val sessionClock: SessionClock,
     private val timerTicker: TimerTicker,
+    private val locationSource: LocationSource,
+    private val geofenceChecker: GeofenceChecker,
 ) : ViewModel() {
     private val sessionId: String =
         savedStateHandle.get<String>("sessionId").orEmpty()
@@ -82,8 +90,12 @@ class ExamSessionViewModel @Inject constructor(
     val uiState: StateFlow<ExamSessionUiState> = _uiState.asStateFlow()
 
     private val writes = Channel<PendingWrite>(Channel.UNLIMITED)
+    private val locationMonitor = LocationMonitor()
     private var loadedSession: SessionEntity? = null
+    private var loadedExam: ExamEntity? = null
     private var timerJob: Job? = null
+    private var monitoringJob: Job? = null
+    private var inForeground = true
     private var anomalyLogged = false
     private var autoSubmitInFlight = false
     private var lastLifecycleEvent: String? = null
@@ -102,6 +114,9 @@ class ExamSessionViewModel @Inject constructor(
         _uiState.value = ExamSessionUiState()
         anomalyLogged = false
         lastLifecycleEvent = null
+        loadedSession = null
+        loadedExam = null
+        stopMonitoring()
         startTimer()
         load()
     }
@@ -216,6 +231,7 @@ class ExamSessionViewModel @Inject constructor(
             }
 
             loadedSession = snapshot.session
+            loadedExam = snapshot.exam
             val remaining = timerFor(snapshot.session)
             if (remaining.usedWallClock) {
                 recordClockAnomaly(timeProvider.nowMillis())
@@ -259,8 +275,11 @@ class ExamSessionViewModel @Inject constructor(
 
             if (finished) {
                 timerJob?.cancel()
+                stopMonitoring()
             } else if (remaining.millis <= 0) {
                 autoSubmit(snapshot.session)
+            } else {
+                startMonitoringIfReady()
             }
         }
     }
@@ -294,10 +313,14 @@ class ExamSessionViewModel @Inject constructor(
     }
 
     fun onAppForeground() {
+        inForeground = true
         logLifecycle(EventType.APP_FOREGROUND)
+        startMonitoringIfReady()
     }
 
     fun onAppBackground() {
+        inForeground = false
+        stopMonitoring()
         logLifecycle(EventType.APP_BACKGROUND)
     }
 
@@ -308,6 +331,78 @@ class ExamSessionViewModel @Inject constructor(
                 onTimerTick()
             }
         }
+    }
+
+    /**
+     * Begin in-exam location monitoring when the screen is visible and the
+     * exam is still live. The flow is advisory: failures only stop updates,
+     * never the exam. Readings are reduced to events by [LocationMonitor].
+     */
+    private fun startMonitoringIfReady() {
+        if (!inForeground) return
+        if (monitoringJob != null) return
+        val session = loadedSession ?: return
+        val exam = loadedExam ?: return
+        if (session.status != SessionStatus.IN_PROGRESS) return
+        if (exam.locationMode == LocationMode.NONE) return
+        val venueLat = exam.venueLat ?: return
+        val venueLng = exam.venueLng ?: return
+        val radius = exam.radiusM ?: return
+
+        monitoringJob = viewModelScope.launch {
+            try {
+                locationSource
+                    .locationUpdates(LOCATION_INTERVAL_MILLIS)
+                    .collect { sample ->
+                        val inside = sample?.let {
+                            geofenceChecker.check(
+                                latitude = it.lat,
+                                longitude = it.lng,
+                                isMock = it.isMock,
+                                venueLat = venueLat,
+                                venueLng = venueLng,
+                                radiusMeters = radius,
+                            ).inside
+                        }
+                        val at = timeProvider.nowMillis()
+                        recordLocationEvents(
+                            locationMonitor.onReading(sample, inside, at)
+                        )
+                    }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SecurityException) {
+                // Permission was revoked mid-exam. It is still one outage.
+                recordLocationEvents(
+                    locationMonitor.onReading(
+                        sample = null,
+                        insideArea = null,
+                        at = timeProvider.nowMillis(),
+                    )
+                )
+            } catch (_: Exception) {
+                // Location is advisory; never interrupt the attempt.
+            }
+        }
+    }
+
+    private suspend fun recordLocationEvents(
+        events: List<MonitoredLocationEvent>,
+    ) {
+        for (event in events) {
+            try {
+                repository.logLocationEvent(sessionId, event)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Audit events are best effort while the exam stays usable.
+            }
+        }
+    }
+
+    private fun stopMonitoring() {
+        monitoringJob?.cancel()
+        monitoringJob = null
     }
 
     private fun timerFor(session: SessionEntity) = ExamTimer.remaining(
@@ -350,6 +445,7 @@ class ExamSessionViewModel @Inject constructor(
                     )
                 }
                 timerJob?.cancel()
+                stopMonitoring()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -485,5 +581,9 @@ class ExamSessionViewModel @Inject constructor(
         data class CurrentQuestion(
             val questionId: Long,
         ) : PendingWrite
+    }
+
+    private companion object {
+        const val LOCATION_INTERVAL_MILLIS = 30_000L
     }
 }

@@ -12,13 +12,19 @@ import com.mayesogo.app.data.local.entity.LocationMode
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.sessions.ExamSessionRepository
 import com.mayesogo.app.data.sessions.ExamSessionSnapshot
+import com.mayesogo.app.data.sessions.MonitoredLocationEvent
 import com.mayesogo.app.data.sessions.TimerWarning
 import com.mayesogo.app.platform.device.SessionClock
+import com.mayesogo.app.platform.location.GeofenceChecker
+import com.mayesogo.app.platform.location.LocationSample
+import com.mayesogo.app.platform.location.LocationSource
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.TimerTicker
 import java.math.BigDecimal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -205,9 +211,113 @@ class ExamSessionViewModelTest {
         )
     }
 
+    @Test
+    fun aLocationExamLogsChecksLeftAreaAndMockEventsWithoutBlocking() = runTest {
+        val repository = repository(locationMode = LocationMode.GEOFENCE_QR)
+        val locationSource = FakeLocationSource()
+        val viewModel = viewModel(repository, locationSource = locationSource)
+        advanceUntilIdle()
+
+        locationSource.readings.tryEmit(sample())
+        advanceUntilIdle()
+        assertEquals(
+            listOf(EventType.LOCATION_CHECK),
+            repository.locationEvents.map { it.type },
+        )
+
+        locationSource.readings.tryEmit(sample(lat = 0.01))
+        locationSource.readings.tryEmit(sample(lat = 0.01))
+        locationSource.readings.tryEmit(sample(lat = 0.01))
+        advanceUntilIdle()
+        assertEquals(
+            1,
+            repository.locationEvents.count { it.type == EventType.LEFT_AREA },
+        )
+
+        locationSource.readings.tryEmit(sample(isMock = true))
+        advanceUntilIdle()
+        assertEquals(
+            1,
+            repository.locationEvents.count { it.type == EventType.MOCK_LOCATION },
+        )
+        assertFalse(viewModel.uiState.value.submitted)
+    }
+
+    @Test
+    fun aNoFixOutageLogsOnceAndClearsWhenAFixReturns() = runTest {
+        val repository = repository(locationMode = LocationMode.GEOFENCE)
+        val locationSource = FakeLocationSource()
+        viewModel(repository, locationSource = locationSource)
+        advanceUntilIdle()
+
+        locationSource.readings.tryEmit(null)
+        locationSource.readings.tryEmit(null)
+        locationSource.readings.tryEmit(null)
+        advanceUntilIdle()
+        assertEquals(
+            1,
+            repository.locationEvents.count { it.type == EventType.NO_FIX },
+        )
+
+        locationSource.readings.tryEmit(sample())
+        locationSource.readings.tryEmit(null)
+        advanceUntilIdle()
+        assertEquals(
+            2,
+            repository.locationEvents.count { it.type == EventType.NO_FIX },
+        )
+    }
+
+    @Test
+    fun backgroundingStopsLocationUpdatesAndForegroundingResumesThem() = runTest {
+        val repository = repository(locationMode = LocationMode.GEOFENCE)
+        val locationSource = FakeLocationSource()
+        val viewModel = viewModel(repository, locationSource = locationSource)
+        advanceUntilIdle()
+
+        viewModel.onAppBackground()
+        advanceUntilIdle()
+        locationSource.readings.tryEmit(sample())
+        advanceUntilIdle()
+        assertEquals(0, repository.locationEvents.size)
+
+        viewModel.onAppForeground()
+        advanceUntilIdle()
+        locationSource.readings.tryEmit(sample())
+        advanceUntilIdle()
+        assertEquals(
+            listOf(EventType.LOCATION_CHECK),
+            repository.locationEvents.map { it.type },
+        )
+    }
+
+    @Test
+    fun anExamWithoutLocationNeverStartsLocationUpdates() = runTest {
+        val repository = repository(locationMode = LocationMode.NONE)
+        val locationSource = FakeLocationSource()
+        viewModel(repository, locationSource = locationSource)
+        advanceUntilIdle()
+
+        locationSource.readings.tryEmit(sample())
+        advanceUntilIdle()
+
+        assertTrue(repository.locationEvents.isEmpty())
+    }
+
+    private fun sample(
+        lat: Double = 0.0,
+        isMock: Boolean = false,
+    ) = LocationSample(
+        lat = lat,
+        lng = 0.0,
+        accuracyM = 5.0,
+        isMock = isMock,
+    )
+
     private fun viewModel(
         repository: FakeExamSessionRepository,
         clock: FakeSessionClock = FakeSessionClock(),
+        locationSource: FakeLocationSource = FakeLocationSource(),
     ) = ExamSessionViewModel(
         savedStateHandle = SavedStateHandle(
             mapOf("sessionId" to "session-1"),
@@ -216,9 +326,13 @@ class ExamSessionViewModelTest {
         timeProvider = TimeProvider { NOW },
         sessionClock = clock,
         timerTicker = TimerTicker { emptyFlow() },
+        locationSource = locationSource,
+        geofenceChecker = GeofenceChecker(),
     )
 
-    private fun repository(): FakeExamSessionRepository =
+    private fun repository(
+        locationMode: String = LocationMode.NONE,
+    ): FakeExamSessionRepository =
         FakeExamSessionRepository(
             session = SessionEntity(
                 id = "session-1",
@@ -241,7 +355,10 @@ class ExamSessionViewModelTest {
                 endAt = NOW + 3_600_000,
                 durationMinutes = 60,
                 graceMinutes = 5,
-                locationMode = LocationMode.NONE,
+                locationMode = locationMode,
+                venueLat = if (locationMode == LocationMode.NONE) null else 0.0,
+                venueLng = if (locationMode == LocationMode.NONE) null else 0.0,
+                radiusM = if (locationMode == LocationMode.NONE) null else 100,
                 packageVersion = 1,
                 serverPackageVersion = 1,
             ),
@@ -293,6 +410,7 @@ class ExamSessionViewModelTest {
     ) : ExamSessionRepository {
         val answers = mutableMapOf<Long, AnswerEntity>()
         val events = mutableListOf<String>()
+        val locationEvents = mutableListOf<MonitoredLocationEvent>()
         var autoSubmitCalls = 0
         var autoSubmittedAt: Long? = null
         var clockAnomalyCalls = 0
@@ -365,6 +483,23 @@ class ExamSessionViewModelTest {
         ) {
             events += type
         }
+
+        override suspend fun logLocationEvent(
+            sessionId: String,
+            event: MonitoredLocationEvent,
+        ) {
+            locationEvents += event
+        }
+    }
+
+    private class FakeLocationSource : LocationSource {
+        val readings = MutableSharedFlow<LocationSample?>(extraBufferCapacity = 32)
+
+        override suspend fun currentLocation(timeoutMillis: Long): LocationSample? =
+            null
+
+        override fun locationUpdates(intervalMillis: Long): Flow<LocationSample?> =
+            readings
     }
 
     private class FakeSessionClock(

@@ -324,3 +324,34 @@ safer than missing a real backgrounding. Auto-submit marks the session pending
 but does not itself upload it; until the sync worker exists, the session waits
 on the phone. If the local auto-submit write fails, the screen keeps retrying on
 the next tick and tells the student to ask the invigilator.
+
+## Android in-exam location monitoring (phase 6.3)
+
+**Decision:** location is advisory during the attempt. It produces audit
+events but never blocks, pauses or ends an exam.
+
+- While the exam screen is in the foreground and the attempt is live,
+  `FusedLocationSource.locationUpdates` requests balanced-power updates every
+  30 seconds. Updates stop on `ON_STOP`, on submission, and when the exam has
+  no venue (`NONE`). They resume on `ON_START`.
+- `LocationMonitor` is a pure state machine so its rules are unit-testable
+  without a device. Every reading is evaluated by `GeofenceChecker`; the
+  monitor then emits:
+  - `LOCATION_CHECK` at most once every five minutes, carrying the reading and
+    its inside/outside result;
+  - `LEFT_AREA` only after three consecutive outside readings, which prevents
+    a single noisy boundary fix from becoming an incident;
+  - `NO_FIX` once per outage, cleared as soon as a usable fix returns;
+  - `MOCK_LOCATION` once per continuous run of mock readings.
+- Events are appended through `SessionDao.appendEvent`, which assigns the next
+  per-session `seq`, so uploads stay ordered and idempotent. Each event carries
+  latitude, longitude, accuracy, the mock flag and the inside-area result.
+- A revoked permission mid-exam is treated as one `NO_FIX` outage; the exam
+  keeps running. Any other provider error simply stops updates until the next
+  foreground.
+
+**Trade-off:** balanced power and a 30-second interval can miss a brief exit
+from the venue, and the screen lifecycle means a configuration change restarts
+the update request. Both are acceptable because monitoring is evidence, not
+enforcement. The server can still decide how to treat repeated `LEFT_AREA`
+events when results are reviewed.
