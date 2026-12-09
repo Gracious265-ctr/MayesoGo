@@ -3,11 +3,14 @@ package com.mayesogo.app.data.sessions
 import com.mayesogo.app.BuildConfig
 import com.mayesogo.app.data.exams.ExamPackage
 import com.mayesogo.app.data.exams.ExamPackageException
+import com.mayesogo.app.data.exams.StoredExamQuestions
 import com.mayesogo.app.data.local.dao.ExamDao
+import com.mayesogo.app.data.local.dao.QuestionDao
 import com.mayesogo.app.data.local.dao.SessionDao
 import com.mayesogo.app.data.local.entity.EventType
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.LocationMode
+import com.mayesogo.app.data.local.entity.QuestionEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
@@ -39,11 +42,19 @@ class CryptoExamPackageOpener @Inject constructor(
 class RoomStartExamStore @Inject constructor(
     private val examDao: ExamDao,
     private val sessionDao: SessionDao,
+    private val questionDao: QuestionDao,
 ) : StartExamStore {
     override suspend fun exam(examId: Long) = examDao.getById(examId)
 
     override suspend fun existingSession(examId: Long) =
         sessionDao.getForExam(examId)
+
+    override suspend fun saveQuestions(
+        examId: Long,
+        questions: List<QuestionEntity>,
+    ) {
+        questionDao.replaceForExam(examId, questions)
+    }
 
     override suspend fun createSession(
         session: SessionEntity,
@@ -195,11 +206,19 @@ class DefaultStartExamRepository @Inject constructor(
                 )
             }
 
+            store.saveQuestions(
+                examId = exam.id,
+                questions = packageData.questions.map { question ->
+                    StoredExamQuestions.toEntity(exam.id, question)
+                },
+            )
+
             val session = SessionEntity(
                 id = UUID.randomUUID().toString(),
                 examId = exam.id,
                 deviceId = deviceIdSource.deviceId(),
                 seed = seedSource.nextLong(),
+                randomize = packageData.randomize,
                 appVersion = BuildConfig.VERSION_NAME,
                 packageVersion = qr.packageVersion,
                 startedAt = now,

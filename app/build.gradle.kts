@@ -67,6 +67,12 @@ android {
         compose = true
         buildConfig = true
     }
+
+    // Exported Room schemas are kept in the repository and used by the
+    // migration test to recreate an older database.
+    sourceSets {
+        getByName("androidTest").assets.directories.add("$projectDir/schemas")
+    }
 }
 
 ksp {

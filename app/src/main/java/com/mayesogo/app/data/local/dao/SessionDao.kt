@@ -97,9 +97,38 @@ abstract class SessionDao {
                 text = text,
                 answeredAt = answeredAt,
                 revision = (previous?.revision ?: -1) + 1,
+                flagged = previous?.flagged ?: false,
             )
         )
     }
+
+    /**
+     * Persist the local "flag for review" marker without changing the answer
+     * content or its revision. Flagging an untouched question still creates a
+     * row so the marker survives a restart.
+     */
+    @Transaction
+    open suspend fun setQuestionFlag(
+        sessionId: String,
+        questionId: Long,
+        flagged: Boolean,
+    ) {
+        val previous = getAnswer(sessionId, questionId)
+        upsertAnswer(
+            AnswerEntity(
+                sessionId = sessionId,
+                questionId = questionId,
+                selection = previous?.selection ?: "[]",
+                text = previous?.text.orEmpty(),
+                answeredAt = previous?.answeredAt,
+                revision = previous?.revision ?: 0,
+                flagged = flagged,
+            )
+        )
+    }
+
+    @Query("UPDATE sessions SET currentQuestionId = :questionId WHERE id = :sessionId")
+    abstract suspend fun updateCurrentQuestion(sessionId: String, questionId: Long?)
 
     @Query("SELECT * FROM session_events WHERE sessionId = :sessionId ORDER BY seq ASC")
     abstract suspend fun getEvents(sessionId: String): List<SessionEventEntity>

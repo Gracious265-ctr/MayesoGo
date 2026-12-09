@@ -1,6 +1,7 @@
 package com.mayesogo.app.data.sessions
 
 import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.data.local.entity.QuestionEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 
@@ -65,6 +66,9 @@ interface StartExamStore {
     suspend fun exam(examId: Long): ExamEntity?
 
     suspend fun existingSession(examId: Long): SessionEntity?
+
+    /** Cache the decrypted questions so the exam screen can reopen offline. */
+    suspend fun saveQuestions(examId: Long, questions: List<QuestionEntity>)
 
     suspend fun createSession(
         session: SessionEntity,

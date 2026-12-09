@@ -5,8 +5,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mayesogo.app.data.local.dao.ExamDao
+import com.mayesogo.app.data.local.dao.QuestionDao
 import com.mayesogo.app.data.local.dao.SessionDao
 import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.data.local.entity.QuestionEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
@@ -16,6 +18,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +28,7 @@ class MayesoGoDatabaseTest {
     private lateinit var database: MayesoGoDatabase
     private lateinit var examDao: ExamDao
     private lateinit var sessionDao: SessionDao
+    private lateinit var questionDao: QuestionDao
 
     private val sessionId = "b6f7e6e8-5c0f-4a49-9f1a-3b4c8d2e1f00"
 
@@ -37,6 +41,7 @@ class MayesoGoDatabaseTest {
         ).allowMainThreadQueries().build()
         examDao = database.examDao()
         sessionDao = database.sessionDao()
+        questionDao = database.questionDao()
 
         runBlocking {
             examDao.upsert(
@@ -213,4 +218,67 @@ class MayesoGoDatabaseTest {
         assertEquals(2_000L, exam.downloadedAt)
         assertEquals(true, exam.isDownloaded)
     }
+
+    @Test
+    fun flaggingKeepsTheAnswerAndItsRevision() = runBlocking {
+        sessionDao.saveAnswer(
+            sessionId = sessionId,
+            questionId = 7,
+            selection = "[21]",
+            text = "",
+            answeredAt = 1_100,
+        )
+
+        sessionDao.setQuestionFlag(sessionId, 7, flagged = true)
+        val flagged = sessionDao.getAnswer(sessionId, 7)!!
+        assertTrue(flagged.flagged)
+        assertEquals("[21]", flagged.selection)
+        assertEquals(0, flagged.revision)
+        assertEquals(1_100L, flagged.answeredAt)
+
+        sessionDao.saveAnswer(
+            sessionId = sessionId,
+            questionId = 7,
+            selection = "[21,24]",
+            text = "",
+            answeredAt = 1_200,
+        )
+        val updated = sessionDao.getAnswer(sessionId, 7)!!
+        assertTrue(updated.flagged)
+        assertEquals(1, updated.revision)
+    }
+
+    @Test
+    fun theCurrentQuestionAndStoredQuestionsRoundTrip() = runBlocking {
+        sessionDao.updateCurrentQuestion(sessionId, 7)
+        assertEquals(7L, sessionDao.getById(sessionId)!!.currentQuestionId)
+
+        questionDao.replaceForExam(
+            examId = 1,
+            questions = listOf(question(id = 1, position = 1), question(id = 2, position = 2)),
+        )
+        assertEquals(
+            listOf(1L, 2L),
+            questionDao.getForExam(1).map { it.id },
+        )
+
+        questionDao.replaceForExam(
+            examId = 1,
+            questions = listOf(question(id = 2, position = 2)),
+        )
+        assertEquals(
+            listOf(2L),
+            questionDao.getForExam(1).map { it.id },
+        )
+    }
+
+    private fun question(id: Long, position: Int) = QuestionEntity(
+        examId = 1,
+        id = id,
+        position = position,
+        type = "MCQ",
+        text = "Question $id",
+        marks = "1.00",
+        optionsJson = "[]",
+    )
 }

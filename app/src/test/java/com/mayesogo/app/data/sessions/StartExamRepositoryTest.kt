@@ -9,6 +9,7 @@ import com.mayesogo.app.data.exams.PackageQuestionType
 import com.mayesogo.app.data.local.entity.EventType
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.LocationMode
+import com.mayesogo.app.data.local.entity.QuestionEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
@@ -76,6 +77,9 @@ class StartExamRepositoryTest {
         assertEquals(NOW + 65 * 60_000L, created.deadlineAt)
         assertEquals(SessionStatus.IN_PROGRESS, created.status)
         assertEquals(SyncStatus.PENDING, created.syncStatus)
+        assertFalse(created.randomize)
+        assertEquals(1, store.savedQuestions.size)
+        assertEquals(1L, store.savedQuestions.single().id)
         assertEquals(11.0, created.startLat ?: Double.NaN, 0.0)
         assertEquals(22.0, created.startLng ?: Double.NaN, 0.0)
         assertEquals(5.0, created.startAccuracyM ?: Double.NaN, 0.0)
@@ -494,12 +498,20 @@ class StartExamRepositoryTest {
     ) : StartExamStore {
         var createdSession: SessionEntity? = null
         var createdEvents: List<SessionEventEntity> = emptyList()
+        var savedQuestions: List<QuestionEntity> = emptyList()
 
         override suspend fun exam(examId: Long): ExamEntity? =
             exam?.takeIf { it.id == examId }
 
         override suspend fun existingSession(examId: Long): SessionEntity? =
             existing?.takeIf { it.examId == examId }
+
+        override suspend fun saveQuestions(
+            examId: Long,
+            questions: List<QuestionEntity>,
+        ) {
+            savedQuestions = questions
+        }
 
         override suspend fun createSession(
             session: SessionEntity,

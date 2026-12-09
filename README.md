@@ -16,11 +16,12 @@ server; correct answers never leave it.
 Backend phases 1 and 2 and the session-upload and marking parts of phase 3 are
 complete: models and migrations, lecturer-scoped admin, login/refresh, exam
 packages, the invigilator QR page, idempotent session upload, snapshot marking
-and released results. Android phases 4.1 to 5.3 are complete: Room entities
-and DAOs, Hilt, navigation, Retrofit networking, Keystore-backed token storage,
-the working student login screen, the offline-first exam list, verified package
-downloads with progress, AES-256-GCM package decryption, and the offline
-location-and-QR start flow.
+and released results. Android phases 4.1 to 5.3 and the exam screen from 6.1 are
+complete: Room entities and DAOs, Hilt, navigation, Retrofit networking,
+Keystore-backed token storage, the working student login screen, the
+offline-first exam list, verified package downloads with progress,
+AES-256-GCM package decryption, the offline location-and-QR start flow, and the
+seeded question screen with immediate answer saving and review flags.
 
 See `docs/scaffold-audit.md` for the pre-Phase-1 audit and
 `docs/implementation-plan.md` for the remaining phases.

@@ -2,6 +2,8 @@ package com.mayesogo.app.data.local
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mayesogo.app.data.local.dao.ExamDao
 import com.mayesogo.app.data.local.dao.QuestionDao
 import com.mayesogo.app.data.local.dao.SessionDao
@@ -19,7 +21,7 @@ import com.mayesogo.app.data.local.entity.SessionEventEntity
         AnswerEntity::class,
         SessionEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class MayesoGoDatabase : RoomDatabase() {
@@ -31,5 +33,24 @@ abstract class MayesoGoDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "mayesogo.db"
+
+        /**
+         * Adds the exam-screen state: the attempt's shuffle setting, the last
+         * question viewed and the local flag marker. Existing answers and
+         * sessions are preserved.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE sessions ADD COLUMN randomize INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE sessions ADD COLUMN currentQuestionId INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE answers ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
     }
 }

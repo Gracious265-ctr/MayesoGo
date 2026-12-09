@@ -244,9 +244,9 @@ admission rules before anything is written to Room.
 - The QR key is zeroed by `StartExamRepository` in a `finally` block on every
   path, including rejected codes and decryption failures. It is never stored in
   Room or a file.
-- The start flow ends at a small session placeholder. Phase 6.1 replaces it
-  with the question screen; the in-progress session is already resumable, so a
-  restart or process death reopens it without asking for another QR scan.
+- The start flow ends at the exam screen. The in-progress session is resumable,
+  so a restart or process death reopens it (with the cached questions from
+  phase 6.1) without asking for another QR scan.
 
 **Trade-off:** a mock location cannot be written as a server-visible event
 before a session exists. Blocking the start is the safety-critical part; the
@@ -254,3 +254,40 @@ audit event is added once the exam is running. A second trade-off is that the
 start window uses the phone clock, which a student can change. The server
 re-validates `started_at` on upload, so a tampered clock produces a rejected or
 late session rather than an accepted early start.
+
+## Android exam screen (phase 6.1)
+
+**Decision:** the QR key still never leaves memory, but the decrypted questions
+are cached in Room so the attempt can reopen after a restart without another
+scan.
+
+- When the QR key successfully decrypts the package, `StartExamRepository`
+  replaces the exam's cached questions in Room. The rows contain only the
+  client-visible package fields (question, type, marks, options); `is_correct`
+  is not part of the package and is rejected by the parser. The key and the
+  encrypted package are untouched by this step.
+- A session stores the package's `randomize` flag. `ExamOrdering` sorts by
+  position and then shuffles with the session seed using an explicit
+  Fisher-Yates loop over `java.util.Random`. Options use a per-question seed
+  derived from the session seed, so question and option order is identical on
+  every reload and after process death.
+- One question is shown at a time with a palette. MCQ questions use checkboxes
+  because the package does not reveal whether a question has one or several
+  correct options; true/false uses radio buttons. SHORT uses a single-line
+  field and ESSAY a multi-line field.
+- Every selection or text change is queued in order and written through
+  `SessionDao.saveAnswer`, which stamps `answered_at` and increments the
+  answer revision atomically. The local "flag for review" marker and the last
+  viewed question are stored in the same Room row (flag) and session (question
+  id); flagging does not change the answer content or its revision.
+- Room moved to version 2 with an additive migration for `sessions.randomize`,
+  `sessions.currentQuestionId` and `answers.flagged`. Existing sessions and
+  answers are preserved.
+
+**Trade-off:** decrypted question content now exists at rest in the app-private
+Room database. It contains no answer key, but a rooted phone could read the
+questions before the exam. The alternative, storing the QR key, would be
+worse; refusing to persist questions would make process death unrecoverable
+without another invigilator scan. Answers remain the only student-produced data
+and are already stored locally by design. A session created before this phase
+has no cached questions and asks the invigilator for help instead of guessing.

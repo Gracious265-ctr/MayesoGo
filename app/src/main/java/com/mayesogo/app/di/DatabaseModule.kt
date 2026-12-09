@@ -25,7 +25,9 @@ object DatabaseModule {
             context,
             MayesoGoDatabase::class.java,
             MayesoGoDatabase.NAME,
-        ).build()
+        )
+            .addMigrations(MayesoGoDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideExamDao(database: MayesoGoDatabase): ExamDao = database.examDao()

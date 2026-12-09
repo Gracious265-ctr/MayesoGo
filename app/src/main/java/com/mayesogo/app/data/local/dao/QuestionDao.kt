@@ -2,20 +2,32 @@ package com.mayesogo.app.data.local.dao
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.mayesogo.app.data.local.entity.QuestionEntity
 
 @Dao
-interface QuestionDao {
-    @Query("SELECT * FROM questions WHERE examId = :examId ORDER BY position ASC")
-    suspend fun getForExam(examId: Long): List<QuestionEntity>
+abstract class QuestionDao {
+    @Query("SELECT * FROM questions WHERE examId = :examId ORDER BY position ASC, id ASC")
+    abstract suspend fun getForExam(examId: Long): List<QuestionEntity>
 
     @Upsert
-    suspend fun upsertAll(questions: List<QuestionEntity>)
+    abstract suspend fun upsertAll(questions: List<QuestionEntity>)
 
     @Query("DELETE FROM questions WHERE examId = :examId")
-    suspend fun deleteForExam(examId: Long)
+    abstract suspend fun deleteForExam(examId: Long)
 
     @Query("DELETE FROM questions WHERE examId = :examId AND id NOT IN (:keepIds)")
-    suspend fun deleteMissing(examId: Long, keepIds: List<Long>)
+    abstract suspend fun deleteMissing(examId: Long, keepIds: List<Long>)
+
+    /**
+     * Replace the cached questions for one exam. Called once, when the package
+     * is decrypted at start, so a newer package cannot leave stale questions
+     * behind.
+     */
+    @Transaction
+    open suspend fun replaceForExam(examId: Long, questions: List<QuestionEntity>) {
+        deleteForExam(examId)
+        upsertAll(questions)
+    }
 }

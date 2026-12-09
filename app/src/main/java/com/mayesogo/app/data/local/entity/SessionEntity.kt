@@ -1,5 +1,6 @@
 package com.mayesogo.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -32,6 +33,9 @@ data class SessionEntity(
     val examId: Long,
     val deviceId: String,
     val seed: Long,
+    /** Whether this attempt shuffles questions and options with [seed]. */
+    @ColumnInfo(defaultValue = "1")
+    val randomize: Boolean = true,
     val appVersion: String = "",
     val packageVersion: Int,
     val startedAt: Long,
@@ -43,6 +47,8 @@ data class SessionEntity(
     val status: String = SessionStatus.IN_PROGRESS,
     val syncStatus: String = SyncStatus.PENDING,
     val syncError: String? = null,
+    /** Last question the student was looking at, for an exact restore. */
+    val currentQuestionId: Long? = null,
     val startLat: Double? = null,
     val startLng: Double? = null,
     val startAccuracyM: Double? = null,
