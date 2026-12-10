@@ -272,6 +272,49 @@ class MayesoGoDatabaseTest {
     }
 
     @Test
+    fun pendingUploadsExcludesFailedAttempts() = runBlocking {
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.SUBMITTED,
+            submittedAt = 4_500,
+            syncStatus = SyncStatus.PENDING,
+        )
+        assertEquals(1, sessionDao.pendingUploads().size)
+
+        sessionDao.updateSyncState(
+            sessionId = sessionId,
+            status = SyncStatus.FAILED,
+            error = "The server rejected this attempt (HTTP 400).",
+        )
+
+        assertEquals(emptyList<SessionEntity>(), sessionDao.pendingUploads())
+    }
+
+    @Test
+    fun onlyInProgressAttemptsPastTheirDeadlineAreOverdue() = runBlocking {
+        assertEquals(
+            emptyList<SessionEntity>(),
+            sessionDao.inProgressWithDeadlineBefore(4_599),
+        )
+        assertEquals(
+            listOf(sessionId),
+            sessionDao.inProgressWithDeadlineBefore(4_600).map { it.id },
+        )
+
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.AUTO_SUBMITTED,
+            submittedAt = 4_600,
+            syncStatus = SyncStatus.PENDING,
+        )
+
+        assertEquals(
+            emptyList<SessionEntity>(),
+            sessionDao.inProgressWithDeadlineBefore(9_999),
+        )
+    }
+
+    @Test
     fun updatePackageKeepsTheMetadataTogether() = runBlocking {
         examDao.updatePackage(
             examId = 1,

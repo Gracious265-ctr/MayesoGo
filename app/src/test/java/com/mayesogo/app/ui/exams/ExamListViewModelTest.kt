@@ -7,6 +7,7 @@ import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.local.entity.SyncStatus
+import com.mayesogo.app.data.sessions.SessionSyncScheduler
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.UiTicker
 import java.time.Instant
@@ -214,11 +215,38 @@ class ExamListViewModelTest {
         assertEquals("Thu 10 Dec, 08:00", formatStartTime(startUtc))
     }
 
+    @Test
+    fun openingTheListSchedulesPendingUploads() = runTest {
+        val scheduler = FakeSessionSyncScheduler()
+
+        viewModelFor(
+            exams = listOf(exam(id = 1, startAt = now + 2 * HOUR)),
+            syncScheduler = scheduler,
+        )
+
+        assertEquals(1, scheduler.pendingCalls)
+        assertEquals(0, scheduler.uploadCalls)
+    }
+
+    private class FakeSessionSyncScheduler : SessionSyncScheduler {
+        var pendingCalls = 0
+        var uploadCalls = 0
+
+        override fun scheduleUpload(sessionId: String) {
+            uploadCalls += 1
+        }
+
+        override fun schedulePending() {
+            pendingCalls += 1
+        }
+    }
+
     private fun TestScope.viewModelFor(
         exams: List<ExamEntity> = emptyList(),
         sessions: List<SessionEntity> = emptyList(),
         refreshResult: ExamRefreshResult = ExamRefreshResult.Success(exams.size),
         downloadResult: PackageDownloadResult = PackageDownloadResult.AlreadyDownloaded(0),
+        syncScheduler: SessionSyncScheduler = FakeSessionSyncScheduler(),
     ): ExamListViewModel {
         val repository = FakeExamRepository(
             exams = MutableStateFlow(exams),
@@ -230,6 +258,7 @@ class ExamListViewModelTest {
             repository = repository,
             timeProvider = TimeProvider { now },
             ticker = UiTicker { flowOf(Unit) },
+            syncScheduler = syncScheduler,
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()

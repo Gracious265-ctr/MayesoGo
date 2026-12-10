@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mayesogo.app.data.exams.ExamRefreshResult
 import com.mayesogo.app.data.exams.ExamRepository
 import com.mayesogo.app.data.exams.PackageDownloadResult
+import com.mayesogo.app.data.sessions.SessionSyncScheduler
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.UiTicker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -31,6 +32,7 @@ class ExamListViewModel @Inject constructor(
     private val repository: ExamRepository,
     timeProvider: TimeProvider,
     ticker: UiTicker,
+    private val syncScheduler: SessionSyncScheduler,
 ) : ViewModel() {
     private data class RefreshState(
         val inProgress: Boolean = false,
@@ -74,6 +76,9 @@ class ExamListViewModel @Inject constructor(
     }
 
     fun refresh() {
+        // Opening the list is a natural moment to retry any uploads that were
+        // waiting for connectivity.
+        syncScheduler.schedulePending()
         if (refreshState.value.inProgress) return
         refreshState.update { it.copy(inProgress = true, error = null) }
 

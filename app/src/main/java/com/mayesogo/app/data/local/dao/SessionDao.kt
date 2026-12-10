@@ -32,11 +32,22 @@ abstract class SessionDao {
         """
         SELECT * FROM sessions
         WHERE status IN ('SUBMITTED', 'AUTO_SUBMITTED')
-          AND syncStatus != 'SYNCED'
+          AND syncStatus = 'PENDING'
         ORDER BY submittedAt ASC
         """
     )
     abstract suspend fun pendingUploads(): List<SessionEntity>
+
+    @Query(
+        """
+        SELECT * FROM sessions
+        WHERE status = 'IN_PROGRESS' AND deadlineAt <= :now
+        ORDER BY deadlineAt ASC
+        """
+    )
+    abstract suspend fun inProgressWithDeadlineBefore(
+        now: Long,
+    ): List<SessionEntity>
 
     @Query(
         """

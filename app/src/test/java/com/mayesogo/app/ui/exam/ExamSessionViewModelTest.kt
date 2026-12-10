@@ -547,6 +547,8 @@ class ExamSessionViewModelTest {
         override fun scheduleUpload(sessionId: String) {
             scheduled += sessionId
         }
+
+        override fun schedulePending() = Unit
     }
 
     private class FakeLocationSource : LocationSource {
