@@ -247,6 +247,8 @@ class SessionSyncEngineTest {
         val failures = mutableListOf<Pair<String, String>>()
         var dropNextSynced = false
 
+        override suspend fun retryFailedUpload(sessionId: String): Boolean = false
+
         override suspend fun session(sessionId: String): SessionEntity? =
             sessions.firstOrNull { it.id == sessionId }
 

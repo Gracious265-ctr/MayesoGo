@@ -24,6 +24,15 @@ data class ExamListItem(
     val status: ExamUiStatus,
     /** Time until the start, or null once the exam has started. */
     val startsInMillis: Long?,
+    /** Upload state of the newest submitted attempt, if there is one. */
+    val sync: SessionSyncUi? = null,
+)
+
+/** Upload state of a submitted attempt, shown as a badge on the exam list. */
+data class SessionSyncUi(
+    val sessionId: String,
+    val status: String,
+    val error: String? = null,
 )
 
 /** Per-exam download state shown by the list. */
@@ -65,12 +74,27 @@ internal fun mapExamItems(
         .mapValues { (_, attempts) -> attempts.maxBy { it.startedAt } }
 
     return exams.map { exam ->
+        val session = newestSession[exam.id]
         ExamListItem(
             exam = exam,
-            status = statusOf(exam, newestSession[exam.id], now),
+            status = statusOf(exam, session, now),
             startsInMillis = (exam.startAt - now).takeIf { it > 0 },
+            sync = session?.syncState(),
         )
     }
+}
+
+private fun SessionEntity.syncState(): SessionSyncUi? {
+    if (status != SessionStatus.SUBMITTED &&
+        status != SessionStatus.AUTO_SUBMITTED
+    ) {
+        return null
+    }
+    return SessionSyncUi(
+        sessionId = id,
+        status = syncStatus,
+        error = syncError,
+    )
 }
 
 internal fun statusOf(

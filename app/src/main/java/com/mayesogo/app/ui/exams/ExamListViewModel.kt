@@ -6,6 +6,7 @@ import com.mayesogo.app.data.exams.ExamRefreshResult
 import com.mayesogo.app.data.exams.ExamRepository
 import com.mayesogo.app.data.exams.PackageDownloadResult
 import com.mayesogo.app.data.sessions.SessionSyncScheduler
+import com.mayesogo.app.data.sync.SessionSyncStore
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.UiTicker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,6 +34,7 @@ class ExamListViewModel @Inject constructor(
     timeProvider: TimeProvider,
     ticker: UiTicker,
     private val syncScheduler: SessionSyncScheduler,
+    private val syncStore: SessionSyncStore,
 ) : ViewModel() {
     private data class RefreshState(
         val inProgress: Boolean = false,
@@ -107,6 +109,15 @@ class ExamListViewModel @Inject constructor(
                         error = result.message,
                     )
                 }
+            }
+        }
+    }
+
+    /** Reset a rejected upload to PENDING and queue it again. */
+    fun retrySync(sessionId: String) {
+        viewModelScope.launch {
+            if (syncStore.retryFailedUpload(sessionId)) {
+                syncScheduler.scheduleUpload(sessionId)
             }
         }
     }

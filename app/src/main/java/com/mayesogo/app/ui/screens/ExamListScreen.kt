@@ -30,11 +30,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.mayesogo.app.data.local.entity.ExamEntity
+import com.mayesogo.app.data.local.entity.SyncStatus
 import com.mayesogo.app.ui.exams.ExamDownloadUi
 import com.mayesogo.app.ui.exams.ExamListItem
 import com.mayesogo.app.ui.exams.ExamListUiState
 import com.mayesogo.app.ui.exams.ExamListViewModel
 import com.mayesogo.app.ui.exams.ExamUiStatus
+import com.mayesogo.app.ui.exams.SessionSyncUi
 import com.mayesogo.app.ui.exams.formatCountdown
 import com.mayesogo.app.ui.exams.formatDuration
 import com.mayesogo.app.ui.exams.formatStartTime
@@ -43,6 +45,7 @@ import com.mayesogo.app.ui.exams.formatStartTime
 @Composable
 fun ExamListScreen(
     onExamClick: (Long) -> Unit,
+    onResults: () -> Unit,
     onSignOut: () -> Unit,
     studentId: String?,
     modifier: Modifier = Modifier,
@@ -71,8 +74,13 @@ fun ExamListScreen(
                     )
                 }
             }
-            TextButton(onClick = onSignOut) {
-                Text("Sign out")
+            Row {
+                TextButton(onClick = onResults) {
+                    Text("Results")
+                }
+                TextButton(onClick = onSignOut) {
+                    Text("Sign out")
+                }
             }
         }
 
@@ -136,6 +144,7 @@ fun ExamListScreen(
                             item = item,
                             download = state.downloads[item.exam.id],
                             onDownload = { viewModel.download(item.exam.id) },
+                            onRetrySync = viewModel::retrySync,
                             onClick = { onExamClick(item.exam.id) },
                         )
                     }
@@ -200,6 +209,7 @@ private fun ExamCard(
     item: ExamListItem,
     download: ExamDownloadUi?,
     onDownload: () -> Unit,
+    onRetrySync: (String) -> Unit,
     onClick: () -> Unit,
 ) {
     val exam = item.exam
@@ -240,6 +250,13 @@ private fun ExamCard(
                     text = "Starts in ${formatCountdown(remaining)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            item.sync?.let { sync ->
+                SyncBadge(
+                    sync = sync,
+                    onRetry = { onRetrySync(sync.sessionId) },
                 )
             }
 
@@ -289,6 +306,46 @@ private fun DownloadProgress(download: ExamDownloadUi) {
             text = "Downloading…",
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+@Composable
+private fun SyncBadge(sync: SessionSyncUi, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val (label, container, content) = when (sync.status) {
+        SyncStatus.SYNCED ->
+            Triple("Synced", colors.primaryContainer, colors.onPrimaryContainer)
+
+        SyncStatus.FAILED ->
+            Triple("Upload failed", colors.errorContainer, colors.onErrorContainer)
+
+        else ->
+            Triple("Pending upload", colors.tertiaryContainer, colors.onTertiaryContainer)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = container,
+            contentColor = content,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        if (sync.status == SyncStatus.FAILED) {
+            Text(
+                text = sync.error
+                    ?: "The server rejected this upload. Try again.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+            )
+            TextButton(onClick = onRetry) {
+                Text("Retry")
+            }
+        }
     }
 }
 

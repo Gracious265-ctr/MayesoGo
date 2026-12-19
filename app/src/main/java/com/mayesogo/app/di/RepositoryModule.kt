@@ -8,6 +8,8 @@ import com.mayesogo.app.data.exams.ExponentialBackoffRetryPolicy
 import com.mayesogo.app.data.exams.PackageMetadataStore
 import com.mayesogo.app.data.exams.PackageStore
 import com.mayesogo.app.data.exams.RoomPackageMetadataStore
+import com.mayesogo.app.data.results.DefaultResultsRepository
+import com.mayesogo.app.data.results.ResultsRepository
 import com.mayesogo.app.data.sessions.CryptoExamPackageOpener
 import com.mayesogo.app.data.sessions.DefaultExamSessionRepository
 import com.mayesogo.app.data.sessions.DefaultStartExamRepository
@@ -51,6 +53,12 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindExamRepository(impl: DefaultExamRepository): ExamRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindResultsRepository(
+        impl: DefaultResultsRepository,
+    ): ResultsRepository
 
     @Binds
     abstract fun bindTimeProvider(impl: SystemTimeProvider): TimeProvider

@@ -7,6 +7,7 @@ object Routes {
     const val START = "exam/{id}/start"
     const val SESSION = "session/{sessionId}"
     const val RECEIPT = "session/{sessionId}/receipt"
+    const val RESULTS = "results"
 
     fun exam(examId: Long): String = "exam/$examId"
 

@@ -6,14 +6,17 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mayesogo.app.data.local.dao.ExamDao
 import com.mayesogo.app.data.local.dao.QuestionDao
+import com.mayesogo.app.data.local.dao.ResultDao
 import com.mayesogo.app.data.local.dao.SessionDao
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.QuestionEntity
+import com.mayesogo.app.data.local.entity.ResultEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
 import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.local.entity.SyncStatus
 import com.mayesogo.app.data.sessions.DefaultExamSessionRepository
+import com.mayesogo.app.data.sync.RoomSessionSyncStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -31,6 +34,7 @@ class MayesoGoDatabaseTest {
     private lateinit var examDao: ExamDao
     private lateinit var sessionDao: SessionDao
     private lateinit var questionDao: QuestionDao
+    private lateinit var resultDao: ResultDao
 
     private val sessionId = "b6f7e6e8-5c0f-4a49-9f1a-3b4c8d2e1f00"
 
@@ -44,6 +48,7 @@ class MayesoGoDatabaseTest {
         examDao = database.examDao()
         sessionDao = database.sessionDao()
         questionDao = database.questionDao()
+        resultDao = database.resultDao()
 
         runBlocking {
             examDao.upsert(
@@ -399,6 +404,78 @@ class MayesoGoDatabaseTest {
             questionDao.getForExam(1).map { it.id },
         )
     }
+
+    @Test
+    fun resultCacheStoresReleasedScoresAndPrunesMissing() = runBlocking {
+        resultDao.replaceAll(
+            listOf(
+                result(id = 1, releasedAt = 1_000),
+                result(id = 2, releasedAt = 2_000),
+            )
+        )
+        assertEquals(
+            listOf(2L, 1L),
+            resultDao.getAll().map { it.id },
+        )
+
+        resultDao.replaceAll(
+            listOf(
+                result(id = 2, releasedAt = 2_000, score = "15.00"),
+                result(id = 3, releasedAt = 3_000),
+            )
+        )
+        val stored = resultDao.getAll()
+        assertEquals(listOf(3L, 2L), stored.map { it.id })
+        assertEquals("15.00", stored.last().score)
+
+        resultDao.replaceAll(emptyList())
+        assertEquals(emptyList<ResultEntity>(), resultDao.getAll())
+    }
+
+    @Test
+    fun aFailedUploadCanBeResetToPendingForARetry() = runBlocking {
+        val store = RoomSessionSyncStore(sessionDao)
+        sessionDao.markSubmitted(
+            sessionId = sessionId,
+            status = SessionStatus.SUBMITTED,
+            submittedAt = 4_500,
+            syncStatus = SyncStatus.FAILED,
+        )
+        sessionDao.updateSyncState(
+            sessionId = sessionId,
+            status = SyncStatus.FAILED,
+            error = "The server rejected this attempt (HTTP 400).",
+        )
+        assertEquals(
+            false,
+            store.retryFailedUpload("another-session"),
+        )
+
+        assertTrue(store.retryFailedUpload(sessionId))
+        val retried = sessionDao.getById(sessionId)!!
+        assertEquals(SyncStatus.PENDING, retried.syncStatus)
+        assertNull(retried.syncError)
+        assertEquals(1, sessionDao.pendingUploads().size)
+
+        // A pending attempt is already queued; retrying it is a no-op.
+        assertEquals(false, store.retryFailedUpload(sessionId))
+    }
+
+    private fun result(
+        id: Long,
+        releasedAt: Long,
+        score: String = "18.00",
+    ) = ResultEntity(
+        id = id,
+        examId = 10,
+        examTitle = "Mid-term",
+        courseCode = "CS101",
+        courseTitle = "Intro",
+        score = score,
+        total = "20.00",
+        releasedAt = releasedAt,
+        fetchedAt = 10_000,
+    )
 
     private fun question(id: Long, position: Int) = QuestionEntity(
         examId = 1,

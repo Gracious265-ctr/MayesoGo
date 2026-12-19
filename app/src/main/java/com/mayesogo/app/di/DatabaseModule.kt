@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.mayesogo.app.data.local.MayesoGoDatabase
 import com.mayesogo.app.data.local.dao.ExamDao
 import com.mayesogo.app.data.local.dao.QuestionDao
+import com.mayesogo.app.data.local.dao.ResultDao
 import com.mayesogo.app.data.local.dao.SessionDao
 import dagger.Module
 import dagger.Provides
@@ -26,7 +27,10 @@ object DatabaseModule {
             MayesoGoDatabase::class.java,
             MayesoGoDatabase.NAME,
         )
-            .addMigrations(MayesoGoDatabase.MIGRATION_1_2)
+            .addMigrations(
+                MayesoGoDatabase.MIGRATION_1_2,
+                MayesoGoDatabase.MIGRATION_2_3,
+            )
             .build()
 
     @Provides
@@ -39,4 +43,8 @@ object DatabaseModule {
     @Provides
     fun provideSessionDao(database: MayesoGoDatabase): SessionDao =
         database.sessionDao()
+
+    @Provides
+    fun provideResultDao(database: MayesoGoDatabase): ResultDao =
+        database.resultDao()
 }

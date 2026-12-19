@@ -23,6 +23,12 @@ interface SessionSyncStore {
 
     suspend fun markFailed(sessionId: String, reason: String)
 
+    /**
+     * Put a FAILED upload back in the queue. Returns true when a failed
+     * attempt was found and reset.
+     */
+    suspend fun retryFailedUpload(sessionId: String): Boolean
+
     /** In-progress attempts whose wall-clock deadline has already passed. */
     suspend fun overdueInProgress(now: Long): List<SessionEntity>
 
@@ -59,6 +65,18 @@ class RoomSessionSyncStore @Inject constructor(
             status = SyncStatus.FAILED,
             error = reason,
         )
+    }
+
+    override suspend fun retryFailedUpload(sessionId: String): Boolean {
+        val session = sessionDao.getById(sessionId) ?: return false
+        if (session.syncStatus != SyncStatus.FAILED) return false
+        sessionDao.updateSyncState(
+            sessionId = sessionId,
+            status = SyncStatus.PENDING,
+            error = null,
+            syncedAt = null,
+        )
+        return true
     }
 
     override suspend fun overdueInProgress(now: Long): List<SessionEntity> =

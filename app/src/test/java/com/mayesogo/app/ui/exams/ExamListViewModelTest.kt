@@ -3,11 +3,14 @@ package com.mayesogo.app.ui.exams
 import com.mayesogo.app.data.exams.ExamRefreshResult
 import com.mayesogo.app.data.exams.ExamRepository
 import com.mayesogo.app.data.exams.PackageDownloadResult
+import com.mayesogo.app.data.local.entity.AnswerEntity
 import com.mayesogo.app.data.local.entity.ExamEntity
 import com.mayesogo.app.data.local.entity.SessionEntity
+import com.mayesogo.app.data.local.entity.SessionEventEntity
 import com.mayesogo.app.data.local.entity.SessionStatus
 import com.mayesogo.app.data.local.entity.SyncStatus
 import com.mayesogo.app.data.sessions.SessionSyncScheduler
+import com.mayesogo.app.data.sync.SessionSyncStore
 import com.mayesogo.app.platform.time.TimeProvider
 import com.mayesogo.app.platform.time.UiTicker
 import java.time.Instant
@@ -228,17 +231,120 @@ class ExamListViewModelTest {
         assertEquals(0, scheduler.uploadCalls)
     }
 
+    @Test
+    fun submittedAttemptsCarryTheirSyncBadgeAndFailureReason() = runTest {
+        val exams = listOf(
+            exam(id = 1, startAt = now - HOUR),
+            exam(id = 2, startAt = now - 2 * HOUR),
+            exam(id = 3, startAt = now - 3 * HOUR),
+        )
+        val sessions = listOf(
+            session(
+                examId = 1,
+                status = SessionStatus.SUBMITTED,
+                syncStatus = SyncStatus.PENDING,
+            ),
+            session(
+                examId = 2,
+                status = SessionStatus.SUBMITTED,
+                syncStatus = SyncStatus.FAILED,
+                syncError = "The server rejected this attempt (HTTP 400).",
+            ),
+            session(
+                examId = 3,
+                status = SessionStatus.AUTO_SUBMITTED,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+
+        val state = viewModelFor(exams, sessions).uiState.value
+
+        val sync = state.exams.associate { it.exam.id to it.sync }
+        assertEquals(SyncStatus.PENDING, sync[1]?.status)
+        assertEquals(SyncStatus.FAILED, sync[2]?.status)
+        assertEquals(
+            "The server rejected this attempt (HTTP 400).",
+            sync[2]?.error,
+        )
+        assertEquals(SyncStatus.SYNCED, sync[3]?.status)
+    }
+
+    @Test
+    fun inProgressAttemptHasNoSyncBadge() = runTest {
+        val state = viewModelFor(
+            exams = listOf(exam(id = 1, startAt = now - HOUR)),
+            sessions = listOf(session(examId = 1, status = SessionStatus.IN_PROGRESS)),
+        ).uiState.value
+
+        assertNull(state.exams.single().sync)
+    }
+
+    @Test
+    fun retryingAFailedUploadResetsItAndQueuesIt() = runTest {
+        val scheduler = FakeSessionSyncScheduler()
+        val store = FakeSessionSyncStore(retryResult = true)
+        val viewModel = viewModelFor(
+            exams = listOf(exam(id = 1, startAt = now - HOUR)),
+            sessions = listOf(
+                session(
+                    examId = 1,
+                    status = SessionStatus.SUBMITTED,
+                    syncStatus = SyncStatus.FAILED,
+                ),
+            ),
+            syncScheduler = scheduler,
+            syncStore = store,
+        )
+
+        viewModel.retrySync("session-1")
+        advanceUntilIdle()
+
+        assertEquals(listOf("session-1"), store.retried)
+        assertEquals(listOf("session-1"), scheduler.uploaded)
+    }
+
     private class FakeSessionSyncScheduler : SessionSyncScheduler {
         var pendingCalls = 0
-        var uploadCalls = 0
+        val uploaded = mutableListOf<String>()
+        val uploadCalls: Int get() = uploaded.size
 
         override fun scheduleUpload(sessionId: String) {
-            uploadCalls += 1
+            uploaded += sessionId
         }
 
         override fun schedulePending() {
             pendingCalls += 1
         }
+    }
+
+    private class FakeSessionSyncStore(
+        private val retryResult: Boolean = false,
+    ) : SessionSyncStore {
+        val retried = mutableListOf<String>()
+
+        override suspend fun session(sessionId: String): SessionEntity? = null
+
+        override suspend fun pendingSessions(): List<SessionEntity> = emptyList()
+
+        override suspend fun answers(sessionId: String): List<AnswerEntity> =
+            emptyList()
+
+        override suspend fun events(sessionId: String): List<SessionEventEntity> =
+            emptyList()
+
+        override suspend fun markSynced(sessionId: String, syncedAt: Long) = Unit
+
+        override suspend fun markFailed(sessionId: String, reason: String) = Unit
+
+        override suspend fun retryFailedUpload(sessionId: String): Boolean {
+            retried += sessionId
+            return retryResult
+        }
+
+        override suspend fun overdueInProgress(now: Long): List<SessionEntity> =
+            emptyList()
+
+        override suspend fun autoSubmit(sessionId: String, at: Long) = Unit
     }
 
     private fun TestScope.viewModelFor(
@@ -247,6 +353,7 @@ class ExamListViewModelTest {
         refreshResult: ExamRefreshResult = ExamRefreshResult.Success(exams.size),
         downloadResult: PackageDownloadResult = PackageDownloadResult.AlreadyDownloaded(0),
         syncScheduler: SessionSyncScheduler = FakeSessionSyncScheduler(),
+        syncStore: SessionSyncStore = FakeSessionSyncStore(),
     ): ExamListViewModel {
         val repository = FakeExamRepository(
             exams = MutableStateFlow(exams),
@@ -259,6 +366,7 @@ class ExamListViewModelTest {
             timeProvider = TimeProvider { now },
             ticker = UiTicker { flowOf(Unit) },
             syncScheduler = syncScheduler,
+            syncStore = syncStore,
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -291,6 +399,7 @@ class ExamListViewModelTest {
         examId: Long,
         status: String,
         syncStatus: String = SyncStatus.PENDING,
+        syncError: String? = null,
     ) = SessionEntity(
         id = "session-$examId",
         examId = examId,
@@ -303,6 +412,7 @@ class ExamListViewModelTest {
         bootCount = 1,
         status = status,
         syncStatus = syncStatus,
+        syncError = syncError,
     )
 
     private class FakeExamRepository(

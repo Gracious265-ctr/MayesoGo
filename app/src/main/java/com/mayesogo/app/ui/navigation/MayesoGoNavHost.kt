@@ -18,6 +18,7 @@ import com.mayesogo.app.ui.screens.ExamListScreen
 import com.mayesogo.app.ui.screens.ExamSessionScreen
 import com.mayesogo.app.ui.screens.LoginScreen
 import com.mayesogo.app.ui.screens.ReceiptScreen
+import com.mayesogo.app.ui.screens.ResultsScreen
 import com.mayesogo.app.ui.session.SessionViewModel
 import com.mayesogo.app.ui.start.StartExamScreen
 
@@ -66,8 +67,16 @@ fun MayesoGoNavHost(
                 onExamClick = { examId ->
                     navController.navigate(Routes.exam(examId))
                 },
+                onResults = {
+                    navController.navigate(Routes.RESULTS)
+                },
                 onSignOut = sessionViewModel::logout,
                 studentId = session?.studentId,
+            )
+        }
+        composable(Routes.RESULTS) {
+            ResultsScreen(
+                onBack = { navController.popBackStack() },
             )
         }
         composable(
