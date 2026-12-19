@@ -109,8 +109,12 @@ python manage.py test
 | `docs/api-examples.md` | Login, refresh and error examples with curl |
 | `docs/crypto-test-vector.md` | Fixed AES-GCM vector and per-exam key derivation |
 | `docs/decisions.md` | Recorded design decisions and their limitations |
-| `docs/security-review.md` | Phase 9.1 backend security review and hardening notes |
+| `docs/security-review.md` | Backend security review (Phase 9.1) plus the Phase 10.0 re-review |
 | `docs/android-security-checklist.md` | Phase 9.2 Android hardening pass/fail checklist |
+| `docs/load-test-report.md` | Phase 9.3 load test: 300 students, metrics, recommendations |
+| `docs/final-integration-report.md` | Phase 10.0 lifecycle walkthrough and test-matrix status |
+| `docs/test-report.md` | Phase 10.0 test suite results |
+| `docs/known-limitations.md` | Known MVP limitations and untested scenarios |
 | `docs/android-dependencies.md` | Intended Android library stack |
 
 ## Rules

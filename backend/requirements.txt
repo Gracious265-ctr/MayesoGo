@@ -1,5 +1,6 @@
 # Pinned for Python 3.15.2 and Django 6.1.4. Update deliberately, not automatically.
 Django==6.1.4
+gunicorn==27.0.1
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1
 django-cors-headers==4.9.0

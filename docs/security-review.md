@@ -7,6 +7,10 @@ Python 3.15.2). This review checked the Phase 9.1 items: object isolation,
 unpublished exam access, throttling, request size limits, correct-answer
 leakage, admin N+1 queries, secret handling, and production settings.
 
+A Phase 10.0 re-review (authentication, role isolation, package encryption,
+QR handling, correct-answer protection, audit logging, input validation) is
+appended at the end: see "Phase 10.0 re-review".
+
 ## Summary
 
 | Area | Result | Fix / evidence |
@@ -137,3 +141,31 @@ Security tests added or extended:
   prompt scopes throttling to login and upload.
 - Client-side trust (rooted devices, modified apps, photographed QR keys) is a
   documented MVP limitation, not solved by backend request hardening.
+
+## Phase 10.0 re-review
+
+Date: 2026-12-19. Scope: whole system (backend + Android), no new features.
+Evidence is the lifecycle walkthrough
+(`backend/scripts/acceptance_walkthrough.py`, 33/33 checks), the test suites
+(239 backend + 140 Android unit tests), and the load test.
+
+| Area | Result | Evidence |
+| --- | --- | --- |
+| Authentication | PASS | JWT login/refresh exercised; 401 on bad credentials with an indistinguishable message; per-IP login throttle and per-student upload throttle; `NUM_PROXIES=0` anti-spoofing. |
+| Role isolation | PASS | Student redirected from `/admin/` and the grade view; API requires `IsStudent`; package/results scoped to the caller; cross-student session upload rejected (403); lecturer admin scoped to own courses. |
+| Package encryption | PASS | Encrypted package downloaded with matching SHA-256/version headers; no plaintext question text; no `is_correct`/`key_salt` (existing decryption tests). AES-GCM with HKDF-derived per-exam key. |
+| QR handling | PASS | Staff-only, start-window-only page; audited on every view; PNG data URI only; `noindex, nofollow`, `no-cache`. Photo-sharing of the code remains a documented MVP risk (`docs/decisions.md`). |
+| Correct-answer protection | PASS | Server marks from the frozen snapshot; serializer scan test; package decryption tests; walkthrough scanned every captured response for `is_correct` and correct option ids - none found. |
+| Audit logging | PASS | Rows written for publish, QR view, result release (confirmed in walkthrough), plus reopen/extend/unpublish/device-reset (covered by tests). `AuditLog` is read-only in admin. |
+| Input validation | PASS | DRF serializers validate login and the entire session payload; service re-checks exam state, snapshot version, enrolment, window, question/option membership; 2 MiB body limit; max answers/events enforced. |
+
+Residual notes from this re-review:
+
+- Throttle counters use per-process LocMemCache because no `CACHES` setting is
+  configured. With 4 Gunicorn workers the effective login limit is ~40/min
+  instead of 10/min, and counters reset on worker restart. A shared cache
+  (Redis or PostgreSQL-backed) is recommended before production.
+- JWT refresh is not throttled (unchanged from 9.1).
+- Device-level offline behaviour (airplane mode, reboot, battery death) is
+  not a security control gap but remains untested end-to-end; see
+  `docs/final-integration-report.md`.
