@@ -1,10 +1,11 @@
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.http import HttpResponseNotAllowed
+from django.http import HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
 from accounts.models import AuditLog, User
 from config.admin_scoping import LecturerScopedAdminMixin
@@ -21,6 +22,11 @@ from exams.models import (
     Result,
     SessionEvent,
     Venue,
+)
+from exams.services.exports import (
+    build_activity_excel,
+    build_results_excel,
+    build_results_pdf,
 )
 from exams.services.marking import MarkingError, mark_session, written_answers
 from exams.services.publishing import publish_exam, unpublish_exam
@@ -139,7 +145,13 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     date_hierarchy = "start_at"
     raw_id_fields = ("venue",)
     inlines = (ExamQuestionInline,)
-    actions = ("publish_selected", "unpublish_selected")
+    actions = (
+        "publish_selected",
+        "unpublish_selected",
+        "export_results_excel",
+        "export_results_pdf",
+        "export_activity_excel",
+    )
     change_form_template = "admin/exams/exam/change_form.html"
     readonly_fields = (
         "key_salt",
@@ -227,6 +239,60 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
                 messages.SUCCESS,
             )
         return redirect(change_url)
+
+    @admin.action(description="Export results as Excel")
+    def export_results_excel(self, request, queryset):
+        exam = self._single_exam_for_export(request, queryset)
+        if exam is None:
+            return None
+        return self._download_response(
+            build_results_excel(exam),
+            self._export_filename(exam, "results", ".xlsx"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    @admin.action(description="Export results as PDF")
+    def export_results_pdf(self, request, queryset):
+        exam = self._single_exam_for_export(request, queryset)
+        if exam is None:
+            return None
+        return self._download_response(
+            build_results_pdf(exam),
+            self._export_filename(exam, "results", ".pdf"),
+            "application/pdf",
+        )
+
+    @admin.action(description="Export activity report as Excel")
+    def export_activity_excel(self, request, queryset):
+        exam = self._single_exam_for_export(request, queryset)
+        if exam is None:
+            return None
+        return self._download_response(
+            build_activity_excel(exam),
+            self._export_filename(exam, "activity", ".xlsx"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    def _single_exam_for_export(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(
+                request,
+                "Select exactly one exam to export.",
+                messages.ERROR,
+            )
+            return None
+        return queryset.select_related("course").first()
+
+    def _export_filename(self, exam, prefix, extension):
+        code = slugify(exam.course.code) or "exam"
+        return f"{prefix}-{code}-{exam.pk}{extension}"
+
+    def _download_response(self, content, filename, content_type):
+        response = HttpResponse(content, content_type=content_type)
+        response["Content-Disposition"] = (
+            f'attachment; filename="{filename}"'
+        )
+        return response
 
     @admin.action(description="Publish selected exams")
     def publish_selected(self, request, queryset):
