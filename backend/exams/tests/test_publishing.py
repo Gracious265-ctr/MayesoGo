@@ -137,6 +137,24 @@ class PublishingTests(TestCase):
         with self.assertRaises(ValidationError):
             publish_exam(self.exam, actor=self.admin)
 
+    def test_invalid_venue_geometry_is_rejected(self):
+        self.venue.latitude = 95
+        self.venue.longitude = 35.3333
+        self.venue.radius_m = 150
+        self.venue.save(update_fields=["latitude", "longitude", "radius_m"])
+
+        with self.assertRaises(ValidationError) as caught:
+            publish_exam(self.exam, actor=self.admin)
+
+        self.assertIn("location is invalid", str(caught.exception))
+
+    def test_zero_venue_radius_is_rejected(self):
+        self.venue.radius_m = 0
+        self.venue.save(update_fields=["radius_m"])
+
+        with self.assertRaises(ValidationError):
+            publish_exam(self.exam, actor=self.admin)
+
     def test_cannot_publish_twice_without_unpublishing(self):
         publish_exam(self.exam, actor=self.admin)
         with self.assertRaises(ValidationError):

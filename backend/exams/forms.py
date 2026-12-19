@@ -1,6 +1,43 @@
-"""Admin forms for manual marking."""
+"""Admin forms for exams and manual marking."""
 
 from django import forms
+
+from exams.models import Exam, Venue
+from exams.services.locations import exam_location_errors, venue_location_errors
+
+
+class VenueAdminForm(forms.ModelForm):
+    class Meta:
+        model = Venue
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        if all(
+            field in cleaned for field in ("latitude", "longitude", "radius_m")
+        ):
+            for field, message in venue_location_errors(
+                cleaned["latitude"],
+                cleaned["longitude"],
+                cleaned["radius_m"],
+            ).items():
+                self.add_error(field, message)
+        return cleaned
+
+
+class ExamAdminForm(forms.ModelForm):
+    class Meta:
+        model = Exam
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        if "location_mode" in cleaned and "venue" in cleaned:
+            for field, message in exam_location_errors(
+                cleaned["location_mode"], cleaned["venue"]
+            ).items():
+                self.add_error(field, message)
+        return cleaned
 
 
 class WrittenMarkingForm(forms.Form):

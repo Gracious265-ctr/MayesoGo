@@ -1,0 +1,33 @@
+{% extends "admin/change_form.html" %}
+{% load static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="{% static 'exams/css/admin.css' %}">
+{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+  <script src="{% static 'exams/js/venue-map.js' %}" defer></script>
+{% endblock %}
+
+{% block after_field_sets %}
+  {{ block.super }}
+  <div class="module aligned">
+    <h2>Location map</h2>
+    <div class="form-row">
+      <div id="venue-map"
+           class="venue-map"
+           role="application"
+           aria-label="Venue location map"></div>
+      <p class="help">
+        Click the map or drag the marker to choose the venue centre. Change
+        the radius field to resize the coverage circle. Tiles &copy;
+        OpenStreetMap contributors.
+      </p>
+    </div>
+  </div>
+{% endblock %}

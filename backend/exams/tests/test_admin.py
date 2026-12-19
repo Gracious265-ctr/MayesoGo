@@ -9,6 +9,7 @@ from django.utils import timezone
 from academics.models import Course
 from accounts.models import User
 from exams.admin import question_is_frozen
+from exams.forms import ExamAdminForm, VenueAdminForm
 from exams.models import Exam, ExamQuestion, Option, Question, Venue
 
 
@@ -215,3 +216,170 @@ class ExamAdminPublishingTests(TestCase):
                 )
             )
         )
+
+    def exam_form_data(self, **overrides):
+        data = {
+            "course": self.course.pk,
+            "title": self.exam.title,
+            "start_at": self.exam.start_at.isoformat(),
+            "end_at": self.exam.end_at.isoformat(),
+            "duration_minutes": self.exam.duration_minutes,
+            "status": self.exam.status,
+            "randomize": "on",
+            "instructions": "",
+            "location_mode": self.exam.location_mode,
+            "venue": self.venue.pk,
+            "grace_minutes": self.exam.grace_minutes,
+            "results_release_at": "",
+            "key_salt": "",
+            "package_version": 0,
+            "package_sha256": "",
+            "published_at": "",
+        }
+        data.update(overrides)
+        return data
+
+    def test_change_form_has_qr_and_publish_buttons(self):
+        response = self.client.get(
+            reverse("admin:exams_exam_change", args=[self.exam.pk])
+        )
+
+        self.assertContains(response, "Invigilator QR")
+        self.assertContains(
+            response, reverse("invigilator-exam-qr", args=[self.exam.pk])
+        )
+        self.assertContains(response, "Publish exam")
+        self.assertContains(
+            response, reverse("admin:exams_exam_publish", args=[self.exam.pk])
+        )
+
+    def test_published_change_form_hides_publish_button(self):
+        self.run_action("publish_selected", [self.exam])
+        self.exam.refresh_from_db()
+
+        response = self.client.get(
+            reverse("admin:exams_exam_change", args=[self.exam.pk])
+        )
+
+        self.assertContains(response, "Invigilator QR")
+        self.assertNotContains(response, "Publish exam")
+        self.assertNotContains(
+            response, reverse("admin:exams_exam_publish", args=[self.exam.pk])
+        )
+
+    def test_publish_view_publishes_the_exam(self):
+        response = self.client.post(
+            reverse("admin:exams_exam_publish", args=[self.exam.pk]),
+            follow=True,
+        )
+
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.PUBLISHED)
+        self.assertEqual(self.exam.package_version, 1)
+        self.assertContains(response, "published as v1")
+
+    def test_publish_view_reports_invalid_exam(self):
+        ExamQuestion.objects.all().delete()
+
+        response = self.client.post(
+            reverse("admin:exams_exam_publish", args=[self.exam.pk]),
+            follow=True,
+        )
+
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.DRAFT)
+        self.assertContains(response, "Add at least one question")
+
+    def test_publish_view_requires_post(self):
+        response = self.client.get(
+            reverse("admin:exams_exam_publish", args=[self.exam.pk])
+        )
+
+        self.assertEqual(response.status_code, 405)
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.DRAFT)
+
+    def test_scoped_lecturer_cannot_publish_another_lecturers_exam(self):
+        other = User.objects.create_user(
+            username="other_lecturer",
+            password="x",
+            role=User.Role.LECTURER,
+            is_staff=True,
+        )
+        permission = Permission.objects.get(
+            content_type__app_label="exams",
+            content_type__model="exam",
+            codename="change_exam",
+        )
+        other.user_permissions.add(permission)
+        self.client.force_login(other)
+
+        response = self.client.post(
+            reverse("admin:exams_exam_publish", args=[self.exam.pk])
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.DRAFT)
+
+    def test_exam_admin_form_requires_a_venue_for_location_modes(self):
+        for mode in (Exam.LocationMode.GEOFENCE, Exam.LocationMode.GEOFENCE_QR):
+            with self.subTest(mode=mode):
+                form = ExamAdminForm(
+                    data=self.exam_form_data(
+                        location_mode=mode, venue=""
+                    ),
+                    instance=self.exam,
+                )
+                self.assertFalse(form.is_valid())
+                self.assertIn("venue", form.errors)
+                self.assertIn("needs a venue", form.errors["venue"][0])
+
+    def test_exam_admin_form_allows_no_venue_for_mode_none(self):
+        form = ExamAdminForm(
+            data=self.exam_form_data(location_mode="NONE", venue=""),
+            instance=self.exam,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_exam_admin_form_rejects_invalid_venue_geometry(self):
+        self.venue.latitude = 95
+        self.venue.save(update_fields=["latitude"])
+        form = ExamAdminForm(
+            data=self.exam_form_data(), instance=self.exam
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("venue", form.errors)
+        self.assertIn("location is invalid", form.errors["venue"][0])
+
+    def test_venue_admin_has_map_widget(self):
+        response = self.client.get(
+            reverse("admin:exams_venue_change", args=[self.venue.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="venue-map"')
+        self.assertContains(response, "leaflet")
+        self.assertContains(response, "exams/js/venue-map.js")
+        self.assertContains(response, "id_latitude")
+        self.assertContains(response, "id_longitude")
+        self.assertContains(response, "id_radius_m")
+
+    def test_venue_admin_form_rejects_invalid_geometry(self):
+        form = VenueAdminForm(
+            data={
+                "name": self.venue.name,
+                "latitude": "95",
+                "longitude": "35.3333",
+                "radius_m": "0",
+                "wifi_name": "",
+                "is_active": "on",
+            },
+            instance=self.venue,
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("latitude", form.errors)
+        self.assertIn("radius_m", form.errors)

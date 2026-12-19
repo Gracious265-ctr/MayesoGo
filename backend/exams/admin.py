@@ -1,13 +1,14 @@
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.http import HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
 
 from accounts.models import AuditLog, User
 from config.admin_scoping import LecturerScopedAdminMixin
-from exams.forms import WrittenMarkingForm
+from exams.forms import ExamAdminForm, VenueAdminForm, WrittenMarkingForm
 from exams.models import (
     Answer,
     Exam,
@@ -120,6 +121,7 @@ class ExamQuestionInline(admin.TabularInline):
 
 @admin.register(Exam)
 class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
+    form = ExamAdminForm
     lecturer_filter = "course__lecturer"
     list_display = (
         "title",
@@ -178,6 +180,16 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         ),
     )
 
+    def get_urls(self):
+        custom = [
+            path(
+                "<path:object_id>/publish/",
+                self.admin_site.admin_view(self.publish_view),
+                name="exams_exam_publish",
+            )
+        ]
+        return custom + super().get_urls()
+
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
         if obj is not None and obj.status == Exam.Status.PUBLISHED:
@@ -192,6 +204,29 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         if obj is not None and obj.status == Exam.Status.PUBLISHED:
             return False
         return super().has_delete_permission(request, obj)
+
+    def publish_view(self, request, object_id):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        exam = get_object_or_404(self.get_queryset(request), pk=object_id)
+        if not self.has_change_permission(request, exam):
+            raise PermissionDenied
+        change_url = reverse("admin:exams_exam_change", args=[exam.pk])
+        try:
+            snapshot = publish_exam(exam, actor=request.user)
+        except ValidationError as exc:
+            self.message_user(
+                request,
+                f"{exam}: {' '.join(exc.messages)}",
+                messages.ERROR,
+            )
+        else:
+            self.message_user(
+                request,
+                f"{exam} published as v{snapshot.package_version}.",
+                messages.SUCCESS,
+            )
+        return redirect(change_url)
 
     @admin.action(description="Publish selected exams")
     def publish_selected(self, request, queryset):
@@ -459,6 +494,8 @@ class ResultAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
 
 @admin.register(Venue)
 class VenueAdmin(admin.ModelAdmin):
+    form = VenueAdminForm
+    change_form_template = "admin/exams/venue/change_form.html"
     list_display = ("name", "latitude", "longitude", "radius_m", "is_active")
     list_filter = ("is_active",)
     search_fields = ("name", "wifi_name")

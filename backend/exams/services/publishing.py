@@ -13,12 +13,8 @@ from django.utils import timezone
 from accounts.models import AuditLog
 from exams.models import Exam, ExamSnapshot
 from exams.services.crypto import generate_key_salt
+from exams.services.locations import exam_location_errors
 from exams.services.packaging import build_package, freeze_exam
-
-LOCATION_MODES_REQUIRING_VENUE = {
-    Exam.LocationMode.GEOFENCE,
-    Exam.LocationMode.GEOFENCE_QR,
-}
 
 
 def validate_publishable(exam) -> None:
@@ -29,13 +25,9 @@ def validate_publishable(exam) -> None:
         errors.append("The duration must be at least one minute.")
     if not exam.exam_questions.exists():
         errors.append("Add at least one question before publishing.")
-    if exam.location_mode in LOCATION_MODES_REQUIRING_VENUE:
-        if exam.venue_id is None:
-            errors.append(
-                f"Location mode {exam.get_location_mode_display()} needs a venue."
-            )
-        elif not exam.venue.is_active:
-            errors.append("The selected venue is not active.")
+    errors.extend(
+        exam_location_errors(exam.location_mode, exam.venue).values()
+    )
     if errors:
         raise ValidationError(errors)
 
