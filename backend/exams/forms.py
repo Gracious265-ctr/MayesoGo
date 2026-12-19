@@ -2,8 +2,17 @@
 
 from django import forms
 
+from accounts.forms import ReasonForm
 from exams.models import Exam, Venue
 from exams.services.locations import exam_location_errors, venue_location_errors
+
+
+class SessionOverrideForm(ReasonForm):
+    extra_minutes = forms.IntegerField(
+        label="Extra minutes",
+        min_value=1,
+        help_text="Added to the session timer.",
+    )
 
 
 class VenueAdminForm(forms.ModelForm):

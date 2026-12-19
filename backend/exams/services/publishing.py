@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import AuditLog
+from accounts.services.audit import require_reason
 from exams.models import Exam, ExamSnapshot
 from exams.services.crypto import generate_key_salt
 from exams.services.locations import exam_location_errors
@@ -89,6 +90,7 @@ def publish_exam(exam: Exam, actor=None) -> ExamSnapshot:
 
 def unpublish_exam(exam: Exam, actor=None, reason: str = "") -> Exam:
     """Return a published exam to DRAFT and record who did it and why."""
+    reason = require_reason(reason)
     with transaction.atomic():
         exam = Exam.objects.select_for_update().get(pk=exam.pk)
         if exam.status != Exam.Status.PUBLISHED:

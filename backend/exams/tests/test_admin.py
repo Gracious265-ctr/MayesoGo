@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from academics.models import Course
-from accounts.models import User
+from accounts.models import AuditLog, User
 from exams.admin import question_is_frozen
 from exams.forms import ExamAdminForm, VenueAdminForm
 from exams.models import Exam, ExamQuestion, Option, Question, Venue
@@ -171,9 +171,39 @@ class ExamAdminPublishingTests(TestCase):
 
         response = self.run_action("unpublish_selected", [self.exam])
 
+        self.assertContains(response, "Unpublish selected exams")
+        self.assertContains(response, "Reason")
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.PUBLISHED)
+
+        response = self.client.post(
+            reverse("admin:exams_exam_audited_unpublish")
+            + f"?ids={self.exam.pk}",
+            {"reason": "Wrong date on the paper"},
+            follow=True,
+        )
+
         self.exam.refresh_from_db()
         self.assertEqual(self.exam.status, Exam.Status.DRAFT)
         self.assertContains(response, "unpublished")
+        entry = AuditLog.objects.get(action="exam.unpublish")
+        self.assertEqual(entry.actor, self.admin)
+        self.assertEqual(entry.detail["reason"], "Wrong date on the paper")
+
+    def test_unpublish_action_requires_a_reason(self):
+        self.run_action("publish_selected", [self.exam])
+
+        response = self.client.post(
+            reverse("admin:exams_exam_audited_unpublish")
+            + f"?ids={self.exam.pk}",
+            {"reason": "   "},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "This field is required.")
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.PUBLISHED)
+        self.assertFalse(AuditLog.objects.filter(action="exam.unpublish").exists())
 
     def test_published_exam_fields_are_read_only(self):
         self.run_action("publish_selected", [self.exam])

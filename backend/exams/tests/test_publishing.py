@@ -188,9 +188,19 @@ class PublishingTests(TestCase):
         self.assertEqual(entry.actor, self.admin)
         self.assertEqual(entry.detail["reason"], "wrong date")
 
+    def test_unpublish_requires_a_reason(self):
+        publish_exam(self.exam, actor=self.admin)
+
+        with self.assertRaises(ValidationError):
+            unpublish_exam(self.exam, actor=self.admin, reason="   ")
+
+        self.exam.refresh_from_db()
+        self.assertEqual(self.exam.status, Exam.Status.PUBLISHED)
+        self.assertFalse(AuditLog.objects.filter(action="exam.unpublish").exists())
+
     def test_unpublish_requires_a_published_exam(self):
         with self.assertRaises(ValidationError):
-            unpublish_exam(self.exam, actor=self.admin)
+            unpublish_exam(self.exam, actor=self.admin, reason="cleanup")
 
     def test_snapshot_does_not_change_when_the_live_question_is_edited(self):
         snapshot = publish_exam(self.exam, actor=self.admin)

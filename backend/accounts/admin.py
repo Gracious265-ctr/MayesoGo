@@ -1,7 +1,21 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import HttpResponseRedirect
+from django.shortcuts import redirect, render
+from django.urls import path, reverse
 
+from accounts.forms import ReasonForm
 from accounts.models import AuditLog, Device, User
+from accounts.services.devices import approve_device_reset
+
+
+def _query_ids(request):
+    return [
+        part.strip()
+        for part in request.GET.get("ids", "").split(",")
+        if part.strip()
+    ]
 
 
 @admin.register(User)
@@ -46,6 +60,94 @@ class DeviceAdmin(admin.ModelAdmin):
     raw_id_fields = ("user",)
     list_select_related = ("user",)
     date_hierarchy = "first_seen_at"
+    actions = ("approve_reset",)
+
+    def get_urls(self):
+        custom = [
+            path(
+                "audited-approve/",
+                self.admin_site.admin_view(self.audited_approve_view),
+                name="accounts_device_audited_approve",
+            )
+        ]
+        return custom + super().get_urls()
+
+    @admin.action(description="Approve device resets (audited)")
+    def approve_reset(self, request, queryset):
+        ids = list(queryset.values_list("pk", flat=True))
+        if not ids:
+            self.message_user(
+                request, "Select at least one device.", messages.ERROR
+            )
+            return None
+        query = ",".join(str(pk) for pk in ids)
+        return HttpResponseRedirect(
+            f"{reverse('admin:accounts_device_audited_approve')}?ids={query}"
+        )
+
+    def audited_approve_view(self, request):
+        changelist = "admin:accounts_device_changelist"
+        ids = _query_ids(request)
+        if not ids:
+            self.message_user(
+                request, "Select at least one device.", messages.ERROR
+            )
+            return redirect(changelist)
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        try:
+            devices = list(
+                self.get_queryset(request)
+                .filter(pk__in=ids)
+                .select_related("user")
+                .order_by("user__username", "device_id", "pk")
+            )
+        except (TypeError, ValueError, ValidationError):
+            devices = []
+        if not devices:
+            self.message_user(
+                request, "No matching devices were found.", messages.ERROR
+            )
+            return redirect(changelist)
+
+        form = ReasonForm(request.POST or None)
+        if request.method == "POST" and form.is_valid():
+            reason = form.cleaned_data["reason"]
+            updated = 0
+            for device in devices:
+                if not self.has_change_permission(request, device):
+                    raise PermissionDenied
+                try:
+                    approve_device_reset(
+                        device, actor=request.user, reason=reason
+                    )
+                except ValidationError as exc:
+                    self.message_user(
+                        request,
+                        f"{device}: {' '.join(exc.messages)}",
+                        messages.ERROR,
+                    )
+                else:
+                    updated += 1
+            if updated:
+                self.message_user(
+                    request,
+                    f"Approved {updated} device reset(s).",
+                    messages.SUCCESS,
+                )
+            return redirect(changelist)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": "Approve device resets (audited)",
+            "devices": devices,
+            "form": form,
+            "cancel_url": reverse(changelist),
+        }
+        return render(
+            request, "admin/accounts/device/audited_approve.html", context
+        )
 
 
 @admin.register(AuditLog)

@@ -1,0 +1,63 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">Exams</a>
+  &rsaquo; <a href="{% url 'admin:exams_exam_changelist' %}">Exams</a>
+  &rsaquo; Unpublish exams
+</div>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+
+<p class="help">
+  Unpublishing returns each selected exam to draft so its content can be
+  edited again. The previous package version is kept in the audit log.
+</p>
+
+<table class="module">
+  <thead>
+    <tr>
+      <th>Exam</th>
+      <th>Course</th>
+      <th>Status</th>
+      <th>Package version</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for exam in exams %}
+      <tr>
+        <td>{{ exam.title }}</td>
+        <td>{{ exam.course.code }}</td>
+        <td>{{ exam.get_status_display }}</td>
+        <td>{{ exam.package_version }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <fieldset class="module aligned">
+    {% for field in form %}
+      <div class="form-row">
+        {{ field.errors }}
+        <div class="flex-container">
+          <label class="required" for="{{ field.id_for_label }}">{{ field.label }}:</label>
+          {{ field }}
+        </div>
+        {% if field.help_text %}
+          <div class="help">{{ field.help_text }}</div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </fieldset>
+  <div class="submit-row">
+    <input type="submit" class="default" value="Unpublish exams">
+    <a class="button cancel-link" href="{{ cancel_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

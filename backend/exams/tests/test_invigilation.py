@@ -148,7 +148,7 @@ class InvigilatorQRTests(TestCase):
         self.assertContains(response, "no longer available")
 
     def test_unpublished_exam_shows_no_qr(self):
-        unpublish_exam(self.exam, actor=self.staff)
+        unpublish_exam(self.exam, actor=self.staff, reason="test unpublish")
         self.client.force_login(self.staff)
 
         response = self.client.get(self.url)
@@ -185,7 +185,7 @@ class InvigilatorQRTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_build_payload_refuses_a_draft(self):
-        unpublish_exam(self.exam, actor=self.staff)
+        unpublish_exam(self.exam, actor=self.staff, reason="test unpublish")
         self.exam.refresh_from_db()
         with self.assertRaises(ValidationError):
             build_qr_payload(self.exam)

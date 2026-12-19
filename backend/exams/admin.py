@@ -1,15 +1,21 @@
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.http import HttpResponse, HttpResponseNotAllowed
+from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.text import slugify
 
+from accounts.forms import ReasonForm
 from accounts.models import AuditLog, User
 from config.admin_scoping import LecturerScopedAdminMixin
-from exams.forms import ExamAdminForm, VenueAdminForm, WrittenMarkingForm
+from exams.forms import (
+    ExamAdminForm,
+    SessionOverrideForm,
+    VenueAdminForm,
+    WrittenMarkingForm,
+)
 from exams.models import (
     Answer,
     Exam,
@@ -29,7 +35,21 @@ from exams.services.exports import (
     build_results_pdf,
 )
 from exams.services.marking import MarkingError, mark_session, written_answers
+from exams.services.overrides import extend_session_time, reopen_session
 from exams.services.publishing import publish_exam, unpublish_exam
+
+
+def _query_ids(request):
+    return [
+        part.strip()
+        for part in request.GET.get("ids", "").split(",")
+        if part.strip()
+    ]
+
+
+def _redirect_to_audited_form(url_name, ids, *args):
+    query = ",".join(str(pk) for pk in ids)
+    return HttpResponseRedirect(f"{reverse(url_name, args=args)}?ids={query}")
 
 
 def question_is_frozen(question) -> bool:
@@ -198,9 +218,73 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
                 "<path:object_id>/publish/",
                 self.admin_site.admin_view(self.publish_view),
                 name="exams_exam_publish",
-            )
+            ),
+            path(
+                "audited-unpublish/",
+                self.admin_site.admin_view(self.audited_unpublish_view),
+                name="exams_exam_audited_unpublish",
+            ),
         ]
         return custom + super().get_urls()
+
+    def audited_unpublish_view(self, request):
+        ids = _query_ids(request)
+        changelist = "admin:exams_exam_changelist"
+        if not ids:
+            self.message_user(
+                request, "Select at least one exam to unpublish.", messages.ERROR
+            )
+            return redirect(changelist)
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        try:
+            exams = list(
+                self.get_queryset(request)
+                .filter(pk__in=ids)
+                .select_related("course")
+                .order_by("pk")
+            )
+        except (TypeError, ValueError, ValidationError):
+            exams = []
+        if not exams:
+            self.message_user(
+                request, "No matching exams were found.", messages.ERROR
+            )
+            return redirect(changelist)
+
+        form = ReasonForm(request.POST or None)
+        if request.method == "POST" and form.is_valid():
+            reason = form.cleaned_data["reason"]
+            for exam in exams:
+                if not self.has_change_permission(request, exam):
+                    raise PermissionDenied
+                try:
+                    unpublish_exam(exam, actor=request.user, reason=reason)
+                except ValidationError as exc:
+                    self.message_user(
+                        request,
+                        f"{exam}: {' '.join(exc.messages)}",
+                        messages.ERROR,
+                    )
+                else:
+                    self.message_user(
+                        request,
+                        f"{exam} unpublished. Its content can be edited again.",
+                        messages.WARNING,
+                    )
+            return redirect(changelist)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": "Unpublish selected exams (audited)",
+            "exams": exams,
+            "form": form,
+            "cancel_url": reverse(changelist),
+        }
+        return render(
+            request, "admin/exams/audited_exam_unpublish.html", context
+        )
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
@@ -314,23 +398,15 @@ class ExamAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="Unpublish selected exams (audited)")
     def unpublish_selected(self, request, queryset):
-        for exam in queryset:
-            try:
-                unpublish_exam(
-                    exam,
-                    actor=request.user,
-                    reason="Unpublished from the admin",
-                )
-            except ValidationError as exc:
-                self.message_user(
-                    request, f"{exam}: {' '.join(exc.messages)}", messages.ERROR
-                )
-            else:
-                self.message_user(
-                    request,
-                    f"{exam} unpublished. Its content can be edited again.",
-                    messages.WARNING,
-                )
+        ids = list(queryset.values_list("pk", flat=True))
+        if not ids:
+            self.message_user(
+                request, "Select at least one exam to unpublish.", messages.ERROR
+            )
+            return None
+        return _redirect_to_audited_form(
+            "admin:exams_exam_audited_unpublish", ids
+        )
 
 
 class AnswerInline(admin.TabularInline):
@@ -397,6 +473,7 @@ class ExamSessionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     date_hierarchy = "started_at"
     inlines = (AnswerInline, SessionEventInline)
     change_form_template = "admin/exams/examsession/change_form.html"
+    actions = ("reopen_selected", "extend_time_selected")
 
     def has_add_permission(self, request):
         return False
@@ -410,9 +487,141 @@ class ExamSessionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
                 "<path:object_id>/grade/",
                 self.admin_site.admin_view(self.grade_view),
                 name="exams_examsession_grade",
-            )
+            ),
+            path(
+                "audited-action/<str:operation>/",
+                self.admin_site.admin_view(self.audited_action_view),
+                name="exams_examsession_audited_action",
+            ),
         ]
         return custom + super().get_urls()
+
+    @admin.action(description="Reopen selected sessions (audited)")
+    def reopen_selected(self, request, queryset):
+        return self._redirect_to_audited_sessions(request, queryset, "reopen")
+
+    @admin.action(description="Extend time on selected sessions (audited)")
+    def extend_time_selected(self, request, queryset):
+        return self._redirect_to_audited_sessions(request, queryset, "extend")
+
+    def _redirect_to_audited_sessions(self, request, queryset, operation):
+        ids = list(queryset.values_list("pk", flat=True))
+        if not ids:
+            self.message_user(
+                request, "Select at least one session.", messages.ERROR
+            )
+            return None
+        return _redirect_to_audited_form(
+            "admin:exams_examsession_audited_action", ids, operation
+        )
+
+    def audited_action_view(self, request, operation):
+        changelist = "admin:exams_examsession_changelist"
+        if operation == "reopen":
+            title = "Reopen selected sessions (audited)"
+            description = (
+                "Set submitted sessions back to in progress and add extra "
+                "minutes to their timers. The previous state is recorded in "
+                "the audit log."
+            )
+            submit_label = "Reopen sessions"
+        elif operation == "extend":
+            title = "Extend time on selected sessions (audited)"
+            description = (
+                "Add extra minutes to the selected session timers without "
+                "changing their status."
+            )
+            submit_label = "Extend time"
+        else:
+            self.message_user(
+                request, "Unknown session action.", messages.ERROR
+            )
+            return redirect(changelist)
+
+        ids = _query_ids(request)
+        if not ids:
+            self.message_user(
+                request, "Select at least one session.", messages.ERROR
+            )
+            return redirect(changelist)
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        try:
+            sessions = list(
+                self.get_queryset(request)
+                .filter(pk__in=ids)
+                .select_related("student", "exam")
+                .order_by("student__student_id", "student__username", "pk")
+            )
+        except (TypeError, ValueError, ValidationError):
+            sessions = []
+        if not sessions:
+            self.message_user(
+                request, "No matching sessions were found.", messages.ERROR
+            )
+            return redirect(changelist)
+
+        form = SessionOverrideForm(request.POST or None)
+        if request.method == "POST" and form.is_valid():
+            reason = form.cleaned_data["reason"]
+            extra_minutes = form.cleaned_data["extra_minutes"]
+            updated = 0
+            for session in sessions:
+                if not self.has_change_permission(request, session):
+                    raise PermissionDenied
+                try:
+                    if operation == "reopen":
+                        reopen_session(
+                            session,
+                            actor=request.user,
+                            reason=reason,
+                            extra_minutes=extra_minutes,
+                        )
+                    else:
+                        extend_session_time(
+                            session,
+                            actor=request.user,
+                            reason=reason,
+                            extra_minutes=extra_minutes,
+                        )
+                except ValidationError as exc:
+                    self.message_user(
+                        request,
+                        f"{session}: {' '.join(exc.messages)}",
+                        messages.ERROR,
+                    )
+                else:
+                    updated += 1
+            if updated:
+                if operation == "reopen":
+                    self.message_user(
+                        request,
+                        f"Reopened {updated} session(s) with "
+                        f"{extra_minutes} extra minute(s).",
+                        messages.SUCCESS,
+                    )
+                else:
+                    self.message_user(
+                        request,
+                        f"Extended time on {updated} session(s) by "
+                        f"{extra_minutes} minute(s).",
+                        messages.SUCCESS,
+                    )
+            return redirect(changelist)
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": title,
+            "description": description,
+            "sessions": sessions,
+            "form": form,
+            "submit_label": submit_label,
+            "cancel_url": reverse(changelist),
+        }
+        return render(
+            request, "admin/exams/audited_session_action.html", context
+        )
 
     def grade_view(self, request, object_id):
         session = get_object_or_404(

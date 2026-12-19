@@ -1,0 +1,63 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">Accounts</a>
+  &rsaquo; <a href="{% url 'admin:accounts_device_changelist' %}">Devices</a>
+  &rsaquo; Approve device resets
+</div>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+
+<p class="help">
+  Approving a device lets the user sign in from it again after a reset.
+  The approval and the reason are written to the audit log.
+</p>
+
+<table class="module">
+  <thead>
+    <tr>
+      <th>User</th>
+      <th>Device ID</th>
+      <th>Label</th>
+      <th>Currently approved</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for device in devices %}
+      <tr>
+        <td>{{ device.user }}</td>
+        <td>{{ device.device_id }}</td>
+        <td>{{ device.label }}</td>
+        <td>{{ device.approved|yesno:"Yes,No" }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <fieldset class="module aligned">
+    {% for field in form %}
+      <div class="form-row">
+        {{ field.errors }}
+        <div class="flex-container">
+          <label class="required" for="{{ field.id_for_label }}">{{ field.label }}:</label>
+          {{ field }}
+        </div>
+        {% if field.help_text %}
+          <div class="help">{{ field.help_text }}</div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </fieldset>
+  <div class="submit-row">
+    <input type="submit" class="default" value="Approve devices">
+    <a class="button cancel-link" href="{{ cancel_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

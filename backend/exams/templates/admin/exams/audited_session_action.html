@@ -1,0 +1,60 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">Exams</a>
+  &rsaquo; <a href="{% url 'admin:exams_examsession_changelist' %}">Exam sessions</a>
+  &rsaquo; Audited action
+</div>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+
+<p class="help">{{ description }}</p>
+
+<table class="module">
+  <thead>
+    <tr>
+      <th>Student</th>
+      <th>Exam</th>
+      <th>Status</th>
+      <th>Extra minutes</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for session in sessions %}
+      <tr>
+        <td>{{ session.student }}</td>
+        <td>{{ session.exam }}</td>
+        <td>{{ session.get_status_display }}</td>
+        <td>{{ session.extra_minutes }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<form method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <fieldset class="module aligned">
+    {% for field in form %}
+      <div class="form-row">
+        {{ field.errors }}
+        <div class="flex-container">
+          <label class="required" for="{{ field.id_for_label }}">{{ field.label }}:</label>
+          {{ field }}
+        </div>
+        {% if field.help_text %}
+          <div class="help">{{ field.help_text }}</div>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </fieldset>
+  <div class="submit-row">
+    <input type="submit" class="default" value="{{ submit_label }}">
+    <a class="button cancel-link" href="{{ cancel_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
