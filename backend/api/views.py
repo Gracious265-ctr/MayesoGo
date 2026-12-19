@@ -17,7 +17,7 @@ from api.serializers import (
     UserBriefSerializer,
 )
 from api.services.authentication import InvalidCredentials, authenticate_user
-from api.throttles import LoginRateThrottle
+from api.throttles import LoginRateThrottle, UploadRateThrottle
 from exams.models import Exam, Result
 from exams.services.sessions import (
     MAX_SESSION_BYTES,
@@ -114,6 +114,7 @@ class SessionUploadView(APIView):
     """Idempotent PUT of a whole exam session from the phone."""
 
     permission_classes = [IsStudent]
+    throttle_classes = [UploadRateThrottle]
 
     def put(self, request, pk):
         raw_length = request.META.get("CONTENT_LENGTH")

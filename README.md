@@ -109,6 +109,8 @@ python manage.py test
 | `docs/api-examples.md` | Login, refresh and error examples with curl |
 | `docs/crypto-test-vector.md` | Fixed AES-GCM vector and per-exam key derivation |
 | `docs/decisions.md` | Recorded design decisions and their limitations |
+| `docs/security-review.md` | Phase 9.1 backend security review and hardening notes |
+| `docs/android-security-checklist.md` | Phase 9.2 Android hardening pass/fail checklist |
 | `docs/android-dependencies.md` | Intended Android library stack |
 
 ## Rules

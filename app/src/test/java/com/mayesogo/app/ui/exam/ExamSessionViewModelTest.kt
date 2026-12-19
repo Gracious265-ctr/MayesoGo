@@ -82,6 +82,36 @@ class ExamSessionViewModelTest {
     }
 
     @Test
+    fun processDeathMidExamRestoresSavedAnswersFlagsPositionAndTimer() = runTest {
+        val repository = repository()
+        val beforeDeath = viewModel(repository)
+        advanceUntilIdle()
+
+        beforeDeath.selectOption(questionId = 1, optionId = 102)
+        beforeDeath.updateText(questionId = 2, text = "Diffusion moves particles.")
+        beforeDeath.toggleFlag(questionId = 2)
+        beforeDeath.goTo(2)
+        advanceUntilIdle()
+        val remainingBeforeDeath = beforeDeath.uiState.value.remainingMillis
+
+        // A new ViewModel with a fresh SavedStateHandle simulates process death:
+        // only the persisted repository state survives.
+        val afterRestart = viewModel(repository)
+        advanceUntilIdle()
+
+        val state = afterRestart.uiState.value
+        assertEquals(2, state.currentIndex)
+        val first = state.questions.first { it.question.id == 1L }
+        assertTrue(first.selectedOptionIds.contains(102))
+        val second = state.questions.first { it.question.id == 2L }
+        assertEquals("Diffusion moves particles.", second.text)
+        assertTrue(second.flagged)
+        assertEquals(2, state.answeredCount)
+        assertEquals(1, state.flaggedCount)
+        assertEquals(remainingBeforeDeath, state.remainingMillis)
+    }
+
+    @Test
     fun everyAnswerChangeIncrementsTheRevisionAndStampsTheTime() = runTest {
         val repository = repository()
         val viewModel = viewModel(repository)
@@ -230,6 +260,36 @@ class ExamSessionViewModelTest {
     }
 
     @Test
+    fun aRebootMidExamFallsBackToTheWallClockAndLogsOneAnomaly() = runTest {
+        val repository = repository()
+        val clock = FakeSessionClock(elapsedRealtime = 1L, bootCount = 1)
+        var wallNow = NOW
+        val viewModel = viewModel(
+            repository = repository,
+            clock = clock,
+            timeProvider = TimeProvider { wallNow },
+        )
+        advanceUntilIdle()
+        assertEquals(3_600_000L, viewModel.uiState.value.remainingMillis)
+        assertEquals(0, repository.clockAnomalyCalls)
+
+        // The phone reboots ten minutes into the attempt. The elapsed-realtime
+        // anchor is invalid, so the wall-clock deadline is authoritative.
+        clock.bootCount = 2
+        clock.elapsedRealtime = 50_000L
+        wallNow = NOW + 600_000L
+        viewModel.onTimerTick()
+        advanceUntilIdle()
+
+        assertEquals(3_000_000L, viewModel.uiState.value.remainingMillis)
+        assertEquals(1, repository.clockAnomalyCalls)
+
+        viewModel.onTimerTick()
+        advanceUntilIdle()
+        assertEquals(1, repository.clockAnomalyCalls)
+    }
+
+    @Test
     fun lifecycleEventsAreRecordedOncePerTransition() = runTest {
         val repository = repository()
         val viewModel = viewModel(repository)
@@ -354,12 +414,13 @@ class ExamSessionViewModelTest {
         clock: FakeSessionClock = FakeSessionClock(),
         locationSource: FakeLocationSource = FakeLocationSource(),
         syncScheduler: FakeSyncScheduler = FakeSyncScheduler(),
+        timeProvider: TimeProvider = TimeProvider { NOW },
     ) = ExamSessionViewModel(
         savedStateHandle = SavedStateHandle(
             mapOf("sessionId" to "session-1"),
         ),
         repository = repository,
-        timeProvider = TimeProvider { NOW },
+        timeProvider = timeProvider,
         sessionClock = clock,
         timerTicker = TimerTicker { emptyFlow() },
         locationSource = locationSource,

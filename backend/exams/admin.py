@@ -469,7 +469,7 @@ class ExamSessionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         "exam__course__code",
     )
     raw_id_fields = ("exam", "student")
-    list_select_related = ("exam", "student")
+    list_select_related = ("exam__course", "student")
     date_hierarchy = "started_at"
     inlines = (AnswerInline, SessionEventInline)
     change_form_template = "admin/exams/examsession/change_form.html"
@@ -550,7 +550,7 @@ class ExamSessionAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
             sessions = list(
                 self.get_queryset(request)
                 .filter(pk__in=ids)
-                .select_related("student", "exam")
+                .select_related("student", "exam__course")
                 .order_by("student__student_id", "student__username", "pk")
             )
         except (TypeError, ValueError, ValidationError):
@@ -715,7 +715,11 @@ class ResultAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         "session__exam__course__code",
     )
     raw_id_fields = ("session", "graded_by")
-    list_select_related = ("session__student", "session__exam", "graded_by")
+    list_select_related = (
+        "session__student",
+        "session__exam__course",
+        "graded_by",
+    )
     actions = ("release_results",)
 
     def has_add_permission(self, request):
@@ -782,7 +786,7 @@ class ExamSnapshotAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
     list_display = ("exam", "package_version", "created_at")
     search_fields = ("exam__title", "exam__course__code")
     raw_id_fields = ("exam",)
-    list_select_related = ("exam",)
+    list_select_related = ("exam__course",)
     readonly_fields = ("exam", "package_version", "snapshot", "package", "created_at")
 
     def has_add_permission(self, request):
@@ -807,4 +811,4 @@ class ExamInvigilatorAdmin(LecturerScopedAdminMixin, admin.ModelAdmin):
         "user__student_id",
     )
     raw_id_fields = ("exam", "user", "venue")
-    list_select_related = ("exam", "user", "venue")
+    list_select_related = ("exam__course", "user", "venue")

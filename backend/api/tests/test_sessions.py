@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -23,6 +24,7 @@ from exams.models import (
     Venue,
 )
 from exams.services.publishing import publish_exam
+from api.throttles import UploadRateThrottle
 
 
 class SessionUploadTests(TestCase):
@@ -466,6 +468,23 @@ class SessionUploadTests(TestCase):
 
         self.assertEqual(response.status_code, 413)
         self.assertFalse(ExamSession.objects.exists())
+
+    def test_upload_is_throttled_per_student(self):
+        with mock.patch.dict(
+            UploadRateThrottle.THROTTLE_RATES, {"upload": "2/min"}
+        ):
+            cache.clear()
+            try:
+                self.assertEqual(self.put().status_code, 200)
+                self.assertEqual(self.put().status_code, 200)
+                self.assertEqual(self.put().status_code, 429)
+
+                response = self.put(
+                    session_id=uuid.uuid4(), user=self.other_student
+                )
+                self.assertEqual(response.status_code, 200)
+            finally:
+                cache.clear()
 
     def test_unknown_package_version_is_rejected(self):
         response = self.put(self.payload(package_version=99))

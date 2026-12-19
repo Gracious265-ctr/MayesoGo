@@ -125,6 +125,22 @@ class LoginTests(TestCase):
         response = self.login(student_id="S001", password="wrong")
         self.assertEqual(response.status_code, 429)
 
+    def test_login_throttle_ignores_spoofed_forwarded_for(self):
+        for attempt in range(10):
+            response = self.client.post(
+                self.login_url,
+                {"student_id": "S001", "password": "wrong"},
+                HTTP_X_FORWARDED_FOR=f"203.0.113.{attempt}",
+            )
+            self.assertEqual(response.status_code, 401, f"attempt {attempt + 1}")
+
+        response = self.client.post(
+            self.login_url,
+            {"student_id": "S001", "password": "wrong"},
+            HTTP_X_FORWARDED_FOR="203.0.113.200",
+        )
+        self.assertEqual(response.status_code, 429)
+
 
 class PermissionTests(TestCase):
     def setUp(self):

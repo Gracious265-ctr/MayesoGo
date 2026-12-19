@@ -156,6 +156,7 @@ class AuditLogAdmin(admin.ModelAdmin):
     list_filter = ("action", "target_type")
     search_fields = ("action", "target_type", "target_id", "actor__username")
     raw_id_fields = ("actor",)
+    list_select_related = ("actor",)
     date_hierarchy = "at"
     readonly_fields = [field.name for field in AuditLog._meta.fields]
 

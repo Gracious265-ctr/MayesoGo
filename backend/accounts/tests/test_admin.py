@@ -1,5 +1,7 @@
 from django.contrib import admin as django_admin
+from django.db import connection
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import AuditLog, Device, User
@@ -103,3 +105,30 @@ class AuditedDeviceAdminTests(TestCase):
         self.assertEqual(response.status_code, 403)
         entry.refresh_from_db()
         self.assertEqual(entry.action, "device.approve_reset")
+
+    def test_audit_log_changelist_does_not_n_plus_one_actors(self):
+        AuditLog.objects.create(
+            actor=self.admin, action="test.one", target_type="device"
+        )
+        self.client.force_login(self.admin)
+        url = reverse("admin:accounts_auditlog_changelist")
+
+        with CaptureQueriesContext(connection) as first:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+
+        for index in range(5):
+            actor = User.objects.create_user(
+                username=f"other{index}", password="x"
+            )
+            AuditLog.objects.create(
+                actor=actor,
+                action="test.many",
+                target_type="device",
+                target_id=str(index),
+            )
+
+        with CaptureQueriesContext(connection) as second:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(second.captured_queries), len(first.captured_queries))

@@ -38,9 +38,44 @@ def env_list(name, default=""):
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def env_int(name, default):
+    value = os.environ.get(name)
+    if value is None or value == "":
+        return default
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a whole number."
+        ) from exc
+
+
+def validate_production_settings(debug, allowed_hosts):
+    """Refuse unsafe host settings when running with DEBUG off."""
+    if debug:
+        return
+    if not allowed_hosts:
+        raise ImproperlyConfigured(
+            "ALLOWED_HOSTS must be set when DEBUG is off."
+        )
+    if "*" in allowed_hosts:
+        raise ImproperlyConfigured(
+            "Wildcard ALLOWED_HOSTS is not allowed when DEBUG is off."
+        )
+
+
 SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
 DEBUG = env_bool("DJANGO_DEBUG", default=False)
-ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "127.0.0.1,localhost")
+ALLOWED_HOSTS = env_list(
+    "ALLOWED_HOSTS", "127.0.0.1,localhost" if DEBUG else ""
+)
+validate_production_settings(DEBUG, ALLOWED_HOSTS)
+MAX_API_REQUEST_BYTES = env_int("MAX_API_REQUEST_BYTES", 2 * 1024 * 1024)
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_API_REQUEST_BYTES
+
+if not DEBUG:
+    SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", default=True)
+    CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", default=True)
 
 # Exam package encryption master key. Kept server-side only; validate loud and
 # early so a malformed value cannot silently produce weak packages.
@@ -70,6 +105,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
+    "api.middleware.ApiRequestBodyLimitMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -142,7 +178,11 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "login": "10/min",
+        "upload": "60/min",
     },
+    # 0 ignores X-Forwarded-For so clients cannot spoof throttle identities.
+    # Set to the number of trusted reverse proxies in production.
+    "NUM_PROXIES": env_int("NUM_PROXIES", 0),
 }
 
 SIMPLE_JWT = {
